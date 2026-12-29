@@ -1,0 +1,7 @@
+{
+  "appId": "com.nnstdios.plotstudio",
+  "appName": "Plot Studio",
+  "webDir": "dist",
+  "server": { "androidScheme": "http", "cleartext": true },
+  "android": { "allowMixedContent": true, "backgroundColor": "#fafafa" }
+}

@@ -1,0 +1,69 @@
+apply plugin: 'com.android.application'
+
+// verzija dolazi iz oznake izdanja (vX.Y.Z), a potpis iz tajni servera ili lokalnog fajla kljuc/kljuc.properties
+def verzija = System.getenv('APP_VERSION') ?: new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version
+def deo = verzija.tokenize('.')*.toInteger()
+def kljuc = new Properties()
+def kf = rootProject.file('../kljuc/kljuc.properties')
+if (kf.exists()) kf.withInputStream { kljuc.load(it) }
+def tajna = { env, k -> System.getenv(env) ?: kljuc.getProperty(k) }
+def jks = tajna('KEYSTORE_FILE', 'file')
+
+android {
+    namespace = "com.nnstdios.plotstudio"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.nnstdios.plotstudio"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode deo[0] * 1000000 + deo[1] * 1000 + deo[2]
+        versionName verzija
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    if (jks) signingConfigs {
+        izdanje { storeFile rootProject.file(jks); storePassword tajna('KEYSTORE_PASSWORD', 'password'); keyAlias 'plotstudio'; keyPassword tajna('KEYSTORE_PASSWORD', 'password') }
+    }
+    lint { checkReleaseBuilds false }
+    buildTypes {
+        release {
+            if (jks) signingConfig signingConfigs.izdanje
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    testImplementation "org.json:json:20250517"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

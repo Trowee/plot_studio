@@ -1,0 +1,135 @@
+import { makeArt, PRESET, type Gray } from './art'
+import type { Line, Pt } from './geo'
+
+export function toGray(cv: HTMLCanvasElement): Gray {
+  const { width: w, height: h } = cv, p = cv.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w, h).data, d = new Float32Array(w * h)
+  for (let i = 0; i < d.length; i++) { const a = p[i * 4 + 3] / 255; d[i] = 255 * (1 - a) + a * (.299 * p[i * 4] + .587 * p[i * 4 + 1] + .114 * p[i * 4 + 2]) }
+  return { w, h, d }
+}
+/** crop je 0..1 u odnosu na sliku */
+export function grayOf(im: ImageBitmap, crop: [number, number, number, number], max: number): Gray {
+  const sx = crop[0] * im.width, sy = crop[1] * im.height, sw = Math.max(8, (crop[2] - crop[0]) * im.width), sh = Math.max(8, (crop[3] - crop[1]) * im.height), k = max / Math.max(sw, sh)
+  const cv = document.createElement('canvas'); cv.width = Math.max(8, Math.round(sw * k)); cv.height = Math.max(8, Math.round(sh * k))
+  const c = cv.getContext('2d', { willReadFrequently: true })!; c.imageSmoothingQuality = 'high'; c.drawImage(im, sx, sy, sw, sh, 0, 0, cv.width, cv.height)
+  return toGray(cv)
+}
+export const FONTS = [
+  { id: 'ravno', name: 'Obično', css: '"Geist Variable", sans-serif', w: 300 },
+  { id: 'rukopis', name: 'Rukopis', css: '"Segoe Script", "Dancing Script", cursive', w: 400 },
+  { id: 'knjiga', name: 'Knjiški', css: 'Georgia, "Noto Serif", serif', w: 400 },
+]
+export async function textLines(t: string, font: string): Promise<Line[]> {
+  const f = FONTS.find(x => x.id === font) ?? FONTS[0], L = t.split('\n').map(s => s.trimEnd()), n = Math.max(...L.map(a => a.length)), fs = Math.max(70, Math.min(150, 2600 / Math.max(1, n)))
+  const css = `${f.w} ${fs}px ${f.css}`; await document.fonts.load(css, t).catch(() => {})
+  const cv = document.createElement('canvas'), x = cv.getContext('2d', { willReadFrequently: true })!; x.font = css
+  cv.width = Math.min(4000, Math.ceil(Math.max(...L.map(a => x.measureText(a).width)) + fs)); cv.height = Math.ceil(L.length * fs * 1.35 + fs * .6)
+  x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); x.fillStyle = '#000'; x.font = css
+  L.forEach((a, i) => x.fillText(a, fs / 2, fs * 1.15 + i * fs * 1.35))
+  return makeArt('crtez', toGray(cv), { ...PRESET, clean: 0 })
+}
+export function svgLines(t: string): Line[] {
+  const d = new DOMParser().parseFromString(t, 'image/svg+xml'), r = d.documentElement
+  if (r.nodeName.toLowerCase() !== 'svg') throw Error('Ovo nije ispravan SVG')
+  r.querySelectorAll('script,foreignObject,image,style,animate,set').forEach(e => e.remove())
+  for (const e of [r, ...r.querySelectorAll('*')]) for (const a of [...e.attributes]) if (/^on|href$/i.test(a.name)) e.removeAttribute(a.name)
+  const box = document.createElement('div'); box.style.cssText = 'position:absolute;left:-9999px;top:0;width:1000px;height:1000px;visibility:hidden'
+  document.body.append(box)
+  const s = document.importNode(r, true) as unknown as SVGSVGElement, W = parseFloat(s.getAttribute('width') ?? ''), H = parseFloat(s.getAttribute('height') ?? '')
+  if (!s.getAttribute('viewBox') && W && H) s.setAttribute('viewBox', `0 0 ${W} ${H}`)
+  s.setAttribute('width', '1000'); s.setAttribute('height', '1000'); box.append(s)
+  const out: Line[] = []
+  try {
+    for (const e of s.querySelectorAll<SVGGeometryElement>('path,line,polyline,polygon,rect,circle,ellipse')) {
+      if (e.closest('defs,clipPath,mask,symbol,pattern,marker')) continue
+      let n: number; try { n = e.getTotalLength() } catch { continue }
+      if (!n) continue
+      const M = e.getCTM()!, z = Math.hypot(M.a, M.b) || 1, N = Math.ceil(n / Math.max(n / 20000, 1.2 / z)); let l: Line = [], o: DOMPoint | null = null
+      for (let i = 0; i <= N; i++) {
+        const p: DOMPoint = e.getPointAtLength(i * n / N)
+        if (o && Math.hypot(p.x - o.x, p.y - o.y) > n / N * 1.6) { if (l.length > 1) out.push(l); l = [] }
+        l.push([+(M.a * p.x + M.c * p.y + M.e).toFixed(2), +(M.b * p.x + M.d * p.y + M.f).toFixed(2)]); o = p
+      }
+      if (l.length > 1) out.push(l)
+    }
+  } finally { box.remove() }
+  if (!out.length) throw Error('SVG nema linija. Tekst u njemu prvo pretvori u krive')
+  return out
+}
+export function gcodeLines(t: string): Line[] {
+  let x = 0, y = 0, z = 0, abs = true, on: boolean | null = null
+  const mv: { a: Pt; P: Pt[]; z: number; g: number; on: boolean | null }[] = []
+  for (const raw of t.split(/\r?\n/)) {
+    const l = raw.replace(/;.*|\(.*?\)/g, '').trim().toUpperCase(), c = l.match(/^[GM]\d+/)?.[0]; if (!c) continue
+    const v = (k: string) => { const m = l.match(new RegExp(k + '\\s*(-?[\\d.]+)')); return m ? +m[1] : null }, n = +c.slice(1)
+    if (c[0] === 'M') { if (n === 3 || n === 4) on = v('S') !== 0; else if (n === 5) on = false; continue }
+    if (n === 90) abs = true; else if (n === 91) abs = false
+    else if (n === 92) { x = v('X') ?? x; y = v('Y') ?? y; z = v('Z') ?? z }
+    else if (n <= 3) {
+      const to = (k: string, o: number) => { const q = v(k); return q === null ? o : abs ? q : o + q }, nx = to('X', x), ny = to('Y', y), nz = to('Z', z)
+      if (nx !== x || ny !== y) {
+        let P: Pt[] = [[nx, ny]]; const I = v('I'), J = v('J')
+        if (n > 1 && (I !== null || J !== null)) {
+          const cx = x + (I ?? 0), cy = y + (J ?? 0), r = Math.hypot(x - cx, y - cy), s = Math.atan2(y - cy, x - cx); let e = Math.atan2(ny - cy, nx - cx)
+          if (n === 2 && e >= s) e -= 2 * Math.PI; if (n === 3 && e <= s) e += 2 * Math.PI
+          const N = Math.min(2000, Math.max(4, Math.ceil(Math.abs(e - s) * r / .5))); P = Array.from({ length: N }, (_, i) => [cx + r * Math.cos(s + (e - s) * (i + 1) / N), cy + r * Math.sin(s + (e - s) * (i + 1) / N)] as Pt)
+        }
+        mv.push({ a: [x, y], P, z: nz, g: n, on })
+      }
+      x = nx; y = ny; z = nz
+    }
+  }
+  if (!mv.length) throw Error('U G-code fajlu nema linija')
+  let lo = Infinity, hi = -Infinity; for (const m of mv) { lo = Math.min(lo, m.z); hi = Math.max(hi, m.z) }
+  const out: Line[] = []; let l: Line | null = null
+  for (const m of mv) {
+    const down = m.on !== null ? m.on && m.g > 0 : hi - lo > .3 ? m.z < lo + (hi - lo) * .4 : m.g > 0
+    if (!down) { l = null; continue }
+    if (!l) { l = [[m.a[0], -m.a[1]]]; out.push(l) }
+    for (const p of m.P) l.push([+p[0].toFixed(3), -p[1].toFixed(3)])
+  }
+  if (!out.length) throw Error('U G-code fajlu nisam našao spuštenu olovku')
+  return out
+}
+
+/** Gotovi oblici; seed menja izgled. */
+export const SHAPES = [{ id: 'smajli', name: 'Smajli' }, { id: 'spiro', name: 'Spirograf' }, { id: 'mandala', name: 'Mandala' }, { id: 'brda', name: 'Brda' }, { id: 'cvet', name: 'Cvet' }] as const
+export type ShapeId = typeof SHAPES[number]['id']
+export function shape(id: ShapeId, seed: number): Line[] {
+  let s = seed * 7919 + 17; const R = () => (s = s * 48271 % 2147483647) / 2147483647, C = Math.cos, S = Math.sin, T = 2 * Math.PI
+  const arc = (x: number, y: number, rx: number, ry: number, a = 0, b = T, n = 90): Line => Array.from({ length: n + 1 }, (_, i) => { const t = a + (b - a) * i / n; return [x + rx * C(t), y + ry * S(t)] as Pt })
+  if (id === 'smajli') return [arc(0, 0, 100, 100, 0, T, 160), ...[-1, 1].flatMap(k => [16, 11, 6].map(r => arc(36 * k, -30, r * .8, r * 1.25))), arc(0, 12, 58, 52, .15, Math.PI - .15), arc(0, 12, 58, 40, .15, Math.PI - .15), ...[-1, 1].map(k => arc(62 * k, 22, 9, 5))]
+  if (id === 'spiro') {
+    const p = 23 + Math.floor(R() * 40), q = 5 + 2 * Math.floor(R() * 7), gcd = (a: number, b: number): number => b ? gcd(b, a % b) : a, k = q / p, d = .5 + R() * .9, turns = q / gcd(p, q), out: Line[] = []
+    for (let j = 0; j < 3; j++) { const e = d * (1 - j * .17); out.push(Array.from({ length: 3601 }, (_, i) => { const t = T * turns * i / 3600; return [100 * ((1 - k) * C(t) + e * k * C((1 - k) / k * t)), 100 * ((1 - k) * S(t) - e * k * S((1 - k) / k * t))] as Pt })) }
+    return out
+  }
+  if (id === 'mandala') {
+    const out: Line[] = [], n = 8 + 2 * Math.floor(R() * 5); let r = 9
+    out.push(arc(0, 0, 6, 6))
+    for (let ring = 0; ring < 7; ring++) {
+      const h = 9 + R() * 9, kind = Math.floor(R() * 3), m = n * (ring > 3 ? 2 : 1); out.push(arc(0, 0, r, r, 0, T, 140))
+      for (let i = 0; i < m; i++) {
+        const a = T * (i + (ring % 2) / 2) / m, w = Math.PI / m * .92, at = (u: number, v: number): Pt => [(r + v * h) * C(a + u * w), (r + v * h) * S(a + u * w)]
+        if (kind === 0) for (const f of [1, .55]) out.push(Array.from({ length: 25 }, (_, k) => at(f * C(Math.PI * k / 24), f * S(Math.PI * k / 24) ** .8)))
+        else if (kind === 1) out.push([at(-1, 0), at(0, 1), at(1, 0)], [at(-.5, 0), at(0, .5), at(.5, 0)])
+        else { const c = at(0, .5), q = h * .4; out.push(arc(c[0], c[1], q, q, 0, T, 28)) }
+      }
+      r += h
+    }
+    out.push(arc(0, 0, r, r, 0, T, 200)); return out
+  }
+  if (id === 'brda') {
+    const out: Line[] = [], N = 34, top = new Float64Array(201).fill(Infinity), ph = Array.from({ length: 5 }, () => [R() * T, .3 + R() * 1.4, R()])
+    for (let j = N - 1; j >= 0; j--) {
+      let run: Line = []
+      for (let i = 0; i <= 200; i++) {
+        const x = i / 200, env = Math.exp(-(((x - .5) / .2) ** 2)), z = ph.reduce((v, [a, f, w]) => v + w * S(a * 3 + x * 26 * f + j * .55 * f), 0), y = j * 6 - env * Math.abs(z) * 16 - S(x * 90 + j) * .25
+        if (y < top[i] - .2) { run.push([x * 170, y]); top[i] = y } else { if (run.length > 2) out.push(run); run = [] }
+      }
+      if (run.length > 2) out.push(run)
+    }
+    return out
+  }
+  const k = 3 + Math.floor(R() * 5), t = R() * .6                                                             // cvet
+  return Array.from({ length: 13 }, (_, j) => { const a = 1 - j * .07, o = t * j / 6; return Array.from({ length: 361 }, (_, i) => { const u = T * i / 360, r = 100 * a * (.45 + .55 * Math.abs(C(k * u / 2 + o))); return [r * C(u + o * .4), r * S(u + o * .4)] as Pt }) })
+}

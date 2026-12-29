@@ -1,0 +1,91 @@
+{
+  "name": "plot-studio",
+  "productName": "Plot Studio",
+  "version": "1.0.0",
+  "description": "Crtanje olovkom na 3D štampaču sa Klipperom",
+  "author": "Trowe",
+  "private": true,
+  "type": "module",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "desktop": "npm run build && electron .",
+    "desktop:setup": "npm run build && electron-builder --win --publish never",
+    "android:sync": "npm run build && cap sync android"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "@base-ui/react": "^1.10.0",
+    "@capacitor/android": "^8.7.2",
+    "@capacitor/cli": "^8.7.2",
+    "@capacitor/core": "^8.7.2",
+    "@fontsource-variable/geist": "^6.0.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "cn": "^0.5.2",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "lucide-react": "^1.96.0",
+    "next-themes": "^0.4.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "shadcn": "^4.24.1",
+    "sonner": "^2.0.8",
+    "tailwind-merge": "^3.7.3",
+    "tailwindcss": "^4.3.5",
+    "tw-animate-css": "^1.5.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "homepage": "https://git.nnstdios.com/Trowe/plot_studio",
+  "build": {
+    "appId": "com.nnstdios.plotstudio",
+    "productName": "Plot Studio",
+    "artifactName": "PlotStudio-Setup-${version}.${ext}",
+    "directories": {
+      "output": "release",
+      "buildResources": "desktop"
+    },
+    "files": [
+      "dist/**",
+      "desktop/*.cjs",
+      "desktop/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "desktop/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "runAfterFinish": true
+    },
+    "publish": {
+      "provider": "generic",
+      "url": "https://git.nnstdios.com/Trowe/plot_studio/releases/download/latest"
+    },
+    "electronLanguages": [
+      "en-US",
+      "sr"
+    ]
+  }
+}
