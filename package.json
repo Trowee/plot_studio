@@ -1,7 +1,7 @@
 {
   "name": "plot-studio",
   "productName": "Plot Studio",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Crtanje olovkom na 3D štampaču sa Klipperom",
   "author": "Trowe",
   "private": true,
@@ -11,6 +11,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
+    "release": "npm version patch -m \"Plot Studio %s\" && git push --follow-tags",
     "desktop": "npm run build && electron .",
     "desktop:setup": "npm run build && electron-builder --win --publish never",
     "android:sync": "npm run build && cap sync android"

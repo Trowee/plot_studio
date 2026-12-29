@@ -1,13 +1,12 @@
-# Svaki push na master sam pravi novo izdanje: Windows instaler i Android APK.
-# Verzija je prva dva broja iz package.json + redni broj pokretanja (1.0.7).
+# Pravi Windows instaler i Android APK samo za izdanje, to jest za oznaku vX.Y.Z.
+# Oznaku pravi `npm run release` ili dugme "New release" na sajtu. Običan push ne pokreće ništa.
+# Izdanje je skriveno (draft) dok oba fajla nisu na njemu.
 name: Izdanje
 on:
   push:
-    branches: [master]
-    paths-ignore: ['**.md']
-  workflow_dispatch:
+    tags: ['v*.*.*']
 concurrency:
-  group: izdanje
+  group: izdanje-${{ github.ref_name }}
   cancel-in-progress: false
 defaults:
   run:
@@ -15,6 +14,7 @@ defaults:
 env:
   API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
   REPO: ${{ github.server_url }}/${{ github.repository }}.git
+  TAG: ${{ github.ref_name }}
   TOKEN: ${{ github.token }}
 
 jobs:
@@ -22,24 +22,34 @@ jobs:
     runs-on: alpine
     container:
       image: alpine:3
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
     outputs:
       version: ${{ steps.v.outputs.version }}
       id: ${{ steps.v.outputs.id }}
     steps:
       - id: v
-        env:
-          RUN: ${{ github.run_number }}
         run: |
           set -eu
+          echo "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::Oznaka mora biti oblika v1.2.3"; exit 1; }
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Nema APK-a bez potpisa: unesi tajne KEYSTORE_BASE64 i KEYSTORE_PASSWORD (Settings > Actions > Secrets), pa pritisni Re-run"; exit 1
+          fi
           apk add --no-cache -q git curl jq
-          git init -q src && cd src && git fetch -q --depth 1 "$REPO" "$GITHUB_SHA" && git checkout -q FETCH_HEAD
-          V="$(jq -r .version package.json | cut -d. -f1,2).$RUN"
-          # ako je ovo ponovljeno pokretanje, skloni nedovršenu pripremu iste verzije
-          curl -fsS -H "Authorization: token $TOKEN" "$API/releases?draft=true&limit=50" | jq -r --arg t "v$V" '.[] | select(.draft and .tag_name == $t) | .id' | while read -r i; do curl -fsS -X DELETE -H "Authorization: token $TOKEN" "$API/releases/$i"; done
-          git log -1 --pretty=%B | grep -v '^Co-Authored-By:' > ../opis
-          jq -n --arg t "v$V" --arg n "Plot Studio $V" --arg c "$GITHUB_SHA" --rawfile b ../opis '{tag_name:$t,name:$n,target_commitish:$c,body:$b,draft:true}' > ../r.json
-          ID=$(curl -fsS -X POST -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' -d @../r.json "$API/releases" | jq -r .id)
-          echo "version=$V" >> "$GITHUB_OUTPUT"; echo "id=$ID" >> "$GITHUB_OUTPUT"
+          req() { m=$1; u=$2; shift 2; curl -fsS -X "$m" -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' "$@" "$API/releases$u"; }
+          ID=$(req GET '?limit=50' | jq -r --arg t "$TAG" '[.[] | select(.tag_name == $t)][0].id // empty')
+          [ -n "$ID" ] || ID=$(req GET '?draft=true&limit=50' | jq -r --arg t "$TAG" '[.[] | select(.tag_name == $t)][0].id // empty')
+          if [ -n "$ID" ]; then
+            req PATCH "/$ID" -d '{"draft":true}' > /dev/null
+          else
+            git clone -q --bare "$REPO" kod
+            OLD=$(git -C kod describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
+            git -C kod log --pretty='- %s' "${OLD:+$OLD..}$TAG" | grep -vE '^- (Plot Studio )?v?[0-9]+\.[0-9]+\.[0-9]+$' > opis || true
+            jq -n --arg t "$TAG" --rawfile b opis '{tag_name:$t,name:("Plot Studio " + $t[1:]),body:$b,draft:true}' > r.json
+            ID=$(req POST '' -d @r.json | jq -r .id)
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"; echo "id=$ID" >> "$GITHUB_OUTPUT"
 
   windows:
     needs: priprema
@@ -53,19 +63,14 @@ jobs:
       - name: Kod i paketi
         run: |
           set -eu
-          mkdir -p /b && cd /b && git init -q && git fetch -q --depth 1 "$REPO" "$GITHUB_SHA" && git checkout -q FETCH_HEAD
+          git clone -q --depth 1 --branch "$TAG" "$REPO" /b && cd /b
           npm ci --no-audit --no-fund
       - name: Provere
         run: cd /b && npm run build && npx vitest run
       - name: Instaler
         run: cd /b && npx electron-builder --win --publish never -c.extraMetadata.version="$APP_VERSION"
       - name: Slanje
-        run: |
-          set -eu
-          cd /b/release
-          for f in "PlotStudio-Setup-$APP_VERSION.exe" "PlotStudio-Setup-$APP_VERSION.exe.blockmap" latest.yml; do
-            curl -fsS --retry 3 -o /dev/null -H "Authorization: token $TOKEN" -F "attachment=@$f" "$API/releases/$ID/assets?name=$f"
-          done
+        run: cd /b && node scripts/posalji.mjs "release/PlotStudio-Setup-$APP_VERSION.exe" "release/PlotStudio-Setup-$APP_VERSION.exe.blockmap" release/latest.yml
 
   android:
     needs: priprema
@@ -75,35 +80,47 @@ jobs:
     env:
       APP_VERSION: ${{ needs.priprema.outputs.version }}
       ID: ${{ needs.priprema.outputs.id }}
-      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      # otisak javnog sertifikata; APK sa drugim ključem telefoni ne bi prihvatili kao ažuriranje
+      OTISAK: bf7e0c9ef678256cdf05beefe1c594aaf059348913290851e19d66134ec27076
     steps:
-      - name: APK
+      - name: Kod i paketi
         run: |
           set -eu
-          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
-            echo "::warning::Nema APK-a: unesi tajne KEYSTORE_BASE64 i KEYSTORE_PASSWORD (vidi README)"; exit 0
-          fi
-          curl -fsSL https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt -o /tmp/sums
-          N=$(grep -o 'node-v[0-9.]*-linux-x64.tar.gz' /tmp/sums | head -1)
-          cd /tmp && curl -fsSLO "https://nodejs.org/dist/latest-v22.x/$N" && grep " $N\$" sums | sha256sum -c -
+          cd /tmp && curl -fsSL https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt -o sums
+          N=$(grep -o 'node-v[0-9.]*-linux-x64.tar.gz' sums | head -1)
+          curl -fsSLO "https://nodejs.org/dist/latest-v22.x/$N" && grep " $N\$" sums | sha256sum -c -
           tar xzf "$N" -C /usr/local --strip-components=1
-          mkdir -p /b && cd /b && git init -q && git fetch -q --depth 1 "$REPO" "$GITHUB_SHA" && git checkout -q FETCH_HEAD
+          git clone -q --depth 1 --branch "$TAG" "$REPO" /b && cd /b
           npm ci --no-audit --no-fund && npm run build && npx cap sync android
-          umask 077; printf %s "$KEYSTORE_BASE64" | base64 -d > /tmp/kljuc.jks; export KEYSTORE_FILE=/tmp/kljuc.jks
-          cd android && sh ./gradlew assembleRelease compileDebugUnitTestJavaWithJavac --console=plain --no-daemon
-          rm /tmp/kljuc.jks
-          cd .. && npx vitest run test/flow-java.test.ts
-          F="PlotStudio-$APP_VERSION.apk"; cp android/app/build/outputs/apk/release/app-release.apk "/tmp/$F"
-          curl -fsS --retry 3 -o /dev/null -H "Authorization: token $TOKEN" -F "attachment=@/tmp/$F" "$API/releases/$ID/assets?name=$F"
+      - name: APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          set -eu
+          umask 077
+          trap 'rm -f /tmp/kljuc.jks' EXIT
+          printf %s "$KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > /tmp/kljuc.jks || { echo "::error::KEYSTORE_BASE64 nije ispravan base64"; exit 1; }
+          KEYSTORE_PASSWORD=$(printf %s "$KEYSTORE_PASSWORD" | tr -d ' \r\n'); export KEYSTORE_PASSWORD KEYSTORE_FILE=/tmp/kljuc.jks
+          keytool -list -keystore /tmp/kljuc.jks -storepass:env KEYSTORE_PASSWORD > /dev/null || { echo "::error::KEYSTORE_PASSWORD ne odgovara ključu"; exit 1; }
+          cd /b/android && sh ./gradlew assembleRelease compileDebugUnitTestJavaWithJavac --console=plain --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "/b/PlotStudio-$APP_VERSION.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "/b/PlotStudio-$APP_VERSION.apk" | grep -q "$OTISAK" || { echo "::error::APK nije potpisan pravim ključem"; exit 1; }
+      - name: Provera i slanje
+        run: cd /b && npx vitest run test/flow-java.test.ts && node scripts/posalji.mjs "PlotStudio-$APP_VERSION.apk"
 
   objava:
     needs: [priprema, windows, android]
     runs-on: alpine
     container:
       image: alpine:3
+    env:
+      ID: ${{ needs.priprema.outputs.id }}
     steps:
       - run: |
           set -eu
-          apk add --no-cache -q curl
-          curl -fsS -o /dev/null -X PATCH -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' -d '{"draft":false}' "$API/releases/${{ needs.priprema.outputs.id }}"
+          apk add --no-cache -q curl jq
+          V=${TAG#v}
+          curl -fsS -H "Authorization: token $TOKEN" "$API/releases/$ID/assets" | jq -r '.[].name' > ima
+          for f in "PlotStudio-$V.apk" "PlotStudio-Setup-$V.exe" latest.yml; do grep -qxF "$f" ima || { echo "::error::Na izdanju nema $f"; exit 1; }; done
+          curl -fsS -o /dev/null -X PATCH -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' -d '{"draft":false}' "$API/releases/$ID"

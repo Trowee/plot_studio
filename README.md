@@ -45,15 +45,19 @@ Test `flow-java` vozi Android kod na računaru; pre njega pokreni `gradlew compi
 | `desktop` | Electron |
 | `android` | Capacitor i Java: servis za crtanje i ažuriranje |
 
-## Automatska izdanja
+## Novo izdanje
 
-Svaki push na `master` pravi novo izdanje (`.forgejo/workflows/izdanje.yaml`). Za veći skok verzije promeni prva dva broja u `package.json`.
+```
+npm run release
+```
 
-APK mora uvek biti potpisan istim ključem. U *Settings → Actions → Secrets* treba uneti:
+Podigne verziju, napravi oznaku `vX.Y.Z` i pošalje je na git. Server tada napravi Windows instaler i APK i objavi ih zajedno (oko 10 minuta). Za veći skok pokreni `npm version minor` pa `git push --follow-tags`. Isto radi i dugme *New release* na sajtu, uz oznaku oblika `v1.2.3`. Običan push ne pravi ništa.
+
+APK mora uvek biti potpisan istim ključem. U [Settings → Actions → Secrets](https://git.nnstdios.com/Trowe/plot_studio/settings/actions/secrets) moraju da stoje:
 
 - `KEYSTORE_BASE64`: sadržaj keystore fajla u base64
 - `KEYSTORE_PASSWORD`: lozinka
 
-Bez njih izdanje izlazi samo za Windows. Ključ se čuva u `kljuc/`, van gita. **Napravi rezervnu kopiju:** bez njega telefon ne prihvata nove verzije preko stare.
+Bez njih se izdanje ne objavljuje. Ključ se čuva u `kljuc/`, van gita. **Napravi rezervnu kopiju:** bez njega telefon ne prihvata nove verzije preko stare.
 
 Za probu ažuriranja napravi instaler sa `-c.extraMetadata.probniIzvor=http://127.0.0.1:PORT` i na tom portu posluži novije izdanje.
