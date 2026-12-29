@@ -1,7 +1,7 @@
 {
   "name": "plot-studio",
   "productName": "Plot Studio",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Crtanje olovkom na 3D štampaču sa Klipperom",
   "author": "Trowe",
   "private": true,
