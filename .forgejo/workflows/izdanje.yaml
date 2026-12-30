@@ -124,3 +124,37 @@ jobs:
           curl -fsS -H "Authorization: token $TOKEN" "$API/releases/$ID/assets" | jq -r '.[].name' > ima
           for f in "PlotStudio-$V.apk" "PlotStudio-Setup-$V.exe" latest.yml; do grep -qxF "$f" ima || { echo "::error::Na izdanju nema $f"; exit 1; }; done
           curl -fsS -o /dev/null -X PATCH -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' -d '{"draft":false}' "$API/releases/$ID"
+
+  # Kopija izdanja na GitHub-u. Izdanje je tada već objavljeno, pa greška ovde njega ne dira.
+  github:
+    needs: [priprema, objava]
+    runs-on: alpine
+    container:
+      image: alpine:3
+    env:
+      GH: https://api.github.com/repos/Trowee/plot_studio
+      GH_TOKEN: ${{ secrets.GH_MIRROR_TOKEN }}
+      ID: ${{ needs.priprema.outputs.id }}
+    steps:
+      - run: |
+          set -eu
+          [ -n "$GH_TOKEN" ] || { echo "::warning::Nema tajne GH_MIRROR_TOKEN, pa GitHub nije dobio ovo izdanje"; exit 0; }
+          apk add --no-cache -q curl jq
+          V=${TAG#v}; REL=$(curl -fsS -H "Authorization: token $TOKEN" "$API/releases/$ID")
+          gh() { curl -sS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$@"; }
+          for f in "PlotStudio-Setup-$V.exe" "PlotStudio-$V.apk"; do curl -fsSL -o "$f" "${REPO%.git}/releases/download/$TAG/$f"; done
+          # kod na GitHub nosi push mirror, pa sačekaj da stigne baš ovaj komit
+          SHA=$(curl -fsS -H "Authorization: token $TOKEN" "$API/tags/$TAG" | jq -r .commit.sha)
+          n=0; until [ "$(gh -o /dev/null -w '%{http_code}' "$GH/commits/$SHA")" = 200 ]; do
+            n=$((n+1)); [ $n -lt 40 ] || { echo "::error::Kod ove verzije nije na GitHub-u, ili token nema pristup. Pritisni Synchronize now kod mirror-a, pa Re-run"; exit 1; }; sleep 15
+          done
+          G=$(gh "$GH/releases/tags/$TAG" | jq -r '.id // empty')
+          if [ -z "$G" ]; then
+            echo "$REL" | jq --arg s "$SHA" '{tag_name,name,body,target_commitish:$s}' > r.json
+            gh -X POST "$GH/releases" -d @r.json > o.json; G=$(jq -r '.id // empty' o.json)
+            [ -n "$G" ] || { echo "::error::GitHub nije napravio izdanje: $(jq -r .message o.json). Token mora da ima Contents: Read and write"; exit 1; }
+          fi
+          for f in "PlotStudio-Setup-$V.exe" "PlotStudio-$V.apk"; do
+            A=$(gh "$GH/releases/$G/assets" | jq -r --arg f "$f" '.[] | select(.name == $f) | .id'); [ -z "$A" ] || gh -f -X DELETE "$GH/releases/assets/$A"
+            gh -f -o /dev/null -X POST -H 'Content-Type: application/octet-stream' --data-binary "@$f" "https://uploads.github.com/repos/Trowee/plot_studio/releases/$G/assets?name=$f"
+          done

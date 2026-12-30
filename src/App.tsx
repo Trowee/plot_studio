@@ -5,13 +5,14 @@ import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { squareRect } from '@/core/printer'
-import { PAPERS } from '@/core/settings'
+import { paperSize } from '@/core/settings'
 import { cn } from '@/lib/utils'
 import { KIND, bars, checkUpdate, installUpdate, leave, onBack, type Release } from '@/platform'
 import { act, getHost, printer, startPolling, usePrinter } from '@/store'
 import { useStudio } from '@/studio'
 import { ArtPanel } from '@/ui/art'
 import { BedMap } from '@/ui/bits'
+import { Board } from '@/ui/board'
 import { Cam, DrawPanel, nextStep, type StepId } from '@/ui/draw'
 import { Preview } from '@/ui/preview'
 import { ConnectBox, SettingsBox, type Theme } from '@/ui/settings'
@@ -34,11 +35,11 @@ function useUpdate() {
 
 export function App() {
   const p = usePrinter(), st = useStudio(p.s), up = useUpdate(), [theme, setTheme] = useTheme()
-  const [tab, setTab] = useState<'art' | 'draw'>('art'), [rub, setRub] = useState(false), [brush, setBrush] = useState(6), [conf, setConf] = useState(false), [conn, setConn] = useState(false), [cam, setCam] = useState(false), [step, setStep] = useState<StepId>('home')
+  const [tab, setTab] = useState<'art' | 'draw'>('art'), [rub, setRub] = useState(false), [brush, setBrush] = useState(6), [conf, setConf] = useState(false), [conn, setConn] = useState(false), [cam, setCam] = useState(false), [board, setBoard] = useState(false), [step, setStep] = useState<StepId>('home')
   const need = nextStep(p), run = p.busy === 'Crtanje', job = run || p.job?.state === 'paused' ? p.job : null
   useEffect(startPolling, [])
   useEffect(() => setStep(s => s === 'pen' && need === 'go' ? s : need), [need])                                                                          // završen korak sam otvara sledeći
-  useEffect(() => { if (run) { setTab('draw'); setRub(false) } }, [run])
+  useEffect(() => { if (run) { setTab('draw'); setRub(false); setBoard(false); st.setHold(false) } }, [run])
   useEffect(() => { if (KIND === 'desktop' && document.hidden && p.job && ['done', 'error'].includes(p.job.state)) new Notification(p.job.state === 'done' ? 'Crtež je gotov' : 'Crtanje je stalo') }, [p.job?.state])   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (p.err) toast.error(p.err, { id: 'err', duration: 12000, onDismiss: () => printer.clearErr(), onAutoClose: () => printer.clearErr() }) }, [p.err])
   useEffect(() => { if (p.msg && !p.busy) toast(p.msg, { id: 'msg' }) }, [p.msg, p.busy])
@@ -48,8 +49,8 @@ export function App() {
     addEventListener('dragover', over); addEventListener('drop', drop); addEventListener('paste', paste); return () => { removeEventListener('dragover', over); removeEventListener('drop', drop); removeEventListener('paste', paste) }
   }, [st.openFile])                                                                                               // eslint-disable-line react-hooks/exhaustive-deps
 
-  const s = p.s, size = PAPERS.find(x => x.id === s.paperId)!, live = p.online && p.ready
-  const [W, H] = job ? [job.plan.w, job.plan.h] : s.paper ? [s.paper[2] - s.paper[0], s.paper[3] - s.paper[1]] : size.w ? s.land ? [size.h, size.w] : [size.w, size.h] : [210, 297]
+  const s = p.s, live = p.online && p.ready
+  const [W, H] = job ? [job.plan.w, job.plan.h] : paperSize(s)
   const map = tab === 'draw' && !job && live && !p.other && (step === 'pad' || step === 'paper'), cams = cam && tab === 'draw' && p.online
   const state = !getHost() ? ['Poveži štampač', 'bg-zinc-400'] : !p.online ? ['Nema veze', 'bg-rose-500'] : !p.ready ? ['Zaustavljen', 'bg-rose-500'] : p.busy || p.other ? [p.busy ?? p.other!.name, 'bg-sky-500 animate-pulse'] : p.homed ? ['Spreman', 'bg-emerald-500'] : ['Povezan', 'bg-amber-500']
   const upBtn = up.rel ? <Button size="sm" disabled={up.pct !== null} onClick={() => void up.go()}><Download />{up.pct === null ? `Ažuriraj na ${up.rel.version}` : `Preuzimam ${up.pct} %`}</Button> : null
@@ -73,10 +74,11 @@ export function App() {
         </div>
         <Tabs value={tab} onValueChange={v => setTab(v as 'art' | 'draw')} className="min-h-0 gap-0 border-t lg:border-t-0 lg:border-l">
           <div className="shrink-0 border-b p-2"><TabsList className="h-12! w-full"><TabsTrigger value="art" className="text-base">Crtež</TabsTrigger><TabsTrigger value="draw" className="text-base">Štampač</TabsTrigger></TabsList></div>
-          <TabsContent value="art" className="min-h-0 overflow-y-auto overscroll-contain p-4 pb-[calc(1rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))]"><ArtPanel st={st} rub={rub} setRub={setRub} brush={brush} setBrush={setBrush} next={() => { setTab('draw'); setStep(need) }} /></TabsContent>
+          <TabsContent value="art" className="min-h-0 overflow-y-auto overscroll-contain p-4 pb-[calc(1rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))]"><ArtPanel st={st} rub={rub} setRub={setRub} brush={brush} setBrush={setBrush} paint={() => { setRub(false); st.setHold(true); setBoard(true) }} next={() => { setTab('draw'); setStep(need) }} /></TabsContent>
           <TabsContent value="draw" className="min-h-0 overflow-y-auto overscroll-contain p-4 pb-[calc(1rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))]"><DrawPanel planned={st.planned} planErr={st.planErr} step={step} setStep={setStep} toArt={() => setTab('art')} connect={() => setConn(true)} cam={cam} setCam={setCam} /></TabsContent>
         </Tabs>
       </main>
+      {board && st.box && <Board st={st} box={st.box} W={W} H={H} margin={s.margin} close={() => { setBoard(false); st.setHold(false) }} />}
       <ConnectBox open={conn} close={() => setConn(false)} />
       <SettingsBox open={conf} close={() => setConf(false)} theme={theme} setTheme={setTheme} update={upBtn ?? <Button variant="outline" size="sm" disabled={up.looking} onClick={() => void up.look(true)}><RefreshCw className={cn(up.looking && 'animate-spin')} />Proveri ažuriranje</Button>} />
       <Toaster theme={theme} position="top-center" offset={{ top: 64 }} mobileOffset={{ top: 64 }} closeButton icons={{ close: <X className="size-3" /> }} />

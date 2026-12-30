@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Layout, Line, Pt, Rect } from '@/core/geo'
+import { bbox, type Layout, type Line, type Pt, type Rect } from '@/core/geo'
 import { cn } from '@/lib/utils'
 import type { Planned } from '@/studio'
 
@@ -59,13 +59,12 @@ export function Preview({ planned, lay, W, H, margin, square, done, mode, brush,
   )
 }
 
-export function Thumb({ lines }: { lines?: Line[] }) {
+export function Thumb({ lines, wide }: { lines?: Line[]; wide?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
-    const c = ref.current!, S = 260; c.width = c.height = S; const g = c.getContext('2d')!; g.fillStyle = '#fff'; g.fillRect(0, 0, S, S); if (!lines?.length) return
-    let a = 1e9, b = 1e9, x = -1e9, y = -1e9; for (const l of lines) for (const p of l) { a = Math.min(a, p[0]); x = Math.max(x, p[0]); b = Math.min(b, p[1]); y = Math.max(y, p[1]) }
-    const k = (S - 20) / Math.max(x - a, y - b, 1); g.translate((S - k * (x - a)) / 2, (S - k * (y - b)) / 2); g.scale(k, k); g.translate(-a, -b); g.strokeStyle = INK; g.lineWidth = .8 / k; g.beginPath()
+    const c = ref.current!, W = wide ? 640 : 260, H = 260; c.width = W; c.height = H; const g = c.getContext('2d')!; g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); if (!lines?.length) return
+    const [a, b, x, y] = bbox(lines), k = Math.min((W - 20) / Math.max(x - a, 1), (H - 20) / Math.max(y - b, 1)); g.translate((W - k * (x - a)) / 2, (H - k * (y - b)) / 2); g.scale(k, k); g.translate(-a, -b); g.strokeStyle = INK; g.lineWidth = (wide ? 1.6 : .8) / k; g.lineCap = g.lineJoin = 'round'; g.beginPath()
     for (const l of lines) { g.moveTo(l[0][0], l[0][1]); for (const p of l) g.lineTo(p[0], p[1]) } g.stroke()
-  }, [lines])
-  return <canvas ref={ref} aria-hidden className={cn('aspect-square w-full rounded-md bg-white', !lines && 'animate-pulse opacity-60')} />
+  }, [lines, wide])
+  return <canvas ref={ref} aria-hidden className={cn('w-full rounded-md bg-white', wide ? 'aspect-[32/13]' : 'aspect-square', !lines && 'animate-pulse opacity-60')} />
 }

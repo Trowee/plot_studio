@@ -1,35 +1,38 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Camera, Crop as CropIcon, Dices, Eraser, FileUp, FolderHeart, ImagePlus, Maximize, RotateCcw, RotateCw, Save, Shapes, Trash2, Type, Undo2 } from 'lucide-react'
+import { Camera, Crop as CropIcon, Dices, Eraser, FileUp, FolderHeart, ImagePlus, Maximize, Pencil, Redo2, RotateCcw, RotateCw, Save, Shapes, Trash2, Type, Undo2, UserRound } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { STYLES, type ArtOpts } from '@/core/art'
-import { LAYOUT } from '@/core/geo'
-import { FONTS, SHAPES, shape, textLines, type ShapeId } from '@/core/input'
+import { GROUPS, PRESET, STYLES, type ArtOpts, type Ctl, type Frame, type GroupId } from '@/core/art'
+import { LAYOUT, bbox, type Line, type Rect } from '@/core/geo'
+import { FONTS, SHAPES, TEXT, loadFont, shape, textLines, type FontId, type ShapeId, type TextOpts, type TextWay } from '@/core/input'
 import { cn } from '@/lib/utils'
 import { KIND } from '@/platform'
 import { act, saved, type Saved } from '@/store'
 import { FULL, type Crop, type Studio } from '@/studio'
-import { Ask, Pick, Range } from './bits'
+import { Ask, More, Pick, Range } from './bits'
 import { Thumb } from './preview'
 
 type Box = 'text' | 'shape' | 'saved' | 'crop' | 'save' | null
-export function ArtPanel({ st, rub, setRub, brush, setBrush, next }: { st: Studio; rub: boolean; setRub: (v: boolean) => void; brush: number; setBrush: (v: number) => void; next: () => void }) {
-  const [open, setOpen] = useState<Box>(null), file = useRef<HTMLInputElement>(null), cam = useRef<HTMLInputElement>(null)
-  const pick = (f?: File | null) => { if (f) void act(() => st.openFile(f)) }, o = st.opts, set = (d: Partial<ArtOpts>) => st.setOpts({ ...o, ...d })
+export function ArtPanel({ st, rub, setRub, brush, setBrush, paint, next }: { st: Studio; rub: boolean; setRub: (v: boolean) => void; brush: number; setBrush: (v: number) => void; paint: () => void; next: () => void }) {
+  const [open, setOpen] = useState<Box>(null), file = useRef<HTMLInputElement>(null), cam = useRef<HTMLInputElement>(null), any = useRef<HTMLInputElement>(null)
+  const pick = (f?: File | null) => { if (f) void act(() => st.openFile(f)) }
   const input = <>
-    <input ref={file} type="file" hidden accept="image/*,.svg,.gcode,.nc,.gco,.ngc" onChange={e => { pick(e.target.files?.[0]); e.target.value = '' }} />
+    <input ref={file} type="file" hidden accept={KIND === 'android' ? 'image/*' : 'image/*,.svg,.gcode,.nc,.gco,.ngc'} onChange={e => { pick(e.target.files?.[0]); e.target.value = '' }} />
+    <input ref={any} type="file" hidden accept="*/*" onChange={e => { pick(e.target.files?.[0]); e.target.value = '' }} />
     <input ref={cam} type="file" hidden accept="image/*" capture="environment" onChange={e => { pick(e.target.files?.[0]); e.target.value = '' }} />
   </>
   const more = (
     <div className="grid grid-cols-2 gap-2">
-      {KIND !== 'desktop' && <Button variant="outline" onClick={() => cam.current!.click()}><Camera />Slikaj</Button>}
+      <Button variant="outline" onClick={() => { st.blank(); paint() }}><Pencil />Crtaj rukom</Button>
       <Button variant="outline" onClick={() => setOpen('text')}><Type />Tekst</Button>
       <Button variant="outline" onClick={() => setOpen('shape')}><Shapes />Oblici</Button>
-      <Button variant="outline" className={cn(KIND === 'desktop' && 'col-span-2')} onClick={() => setOpen('saved')}><FolderHeart />Sačuvano</Button>
+      <Button variant="outline" onClick={() => setOpen('saved')}><FolderHeart />Sačuvano</Button>
+      {KIND !== 'desktop' && <Button variant="outline" onClick={() => cam.current!.click()}><Camera />Slikaj</Button>}
+      {KIND !== 'desktop' && <Button variant="outline" onClick={() => any.current!.click()}><FileUp />G-code ili SVG</Button>}
     </div>
   )
   const dialogs = <>
@@ -40,40 +43,25 @@ export function ArtPanel({ st, rub, setRub, brush, setBrush, next }: { st: Studi
     <div className="grid gap-3">
       {input}
       <button type="button" onClick={() => file.current!.click()} className="grid min-h-40 place-items-center gap-1 rounded-xl border-2 border-dashed p-6 text-center outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50">
-        <ImagePlus className="size-8" /><span className="text-base font-semibold">Dodaj sliku</span><span className="text-sm text-muted-foreground">Fotografija, crtež, logo, SVG ili G-code</span>
+        <ImagePlus className="size-8" /><span className="text-base font-semibold">Dodaj sliku</span><span className="text-sm text-muted-foreground">{KIND === 'android' ? 'Fotografija, crtež ili logo' : 'Fotografija, crtež, logo, SVG ili G-code'}</span>
       </button>
       {more}{dialogs}
     </div>
   )
-  const img = st.src.kind === 'image', size = st.planned?.plan.size
+  const img = st.src.kind === 'image', words = st.src.kind === 'lines' && st.src.text, size = st.planned?.plan.size
   return (
-    <div className="grid gap-6">
+    <div className="grid grid-cols-1 gap-6">
       {input}
       <div className="flex items-center gap-2">
         <p className="min-w-0 flex-1 truncate font-semibold">{st.src.name}</p>
-        <Button variant="outline" size="icon" aria-label="Sačuvaj crtež" disabled={!st.lines?.length} onClick={() => setOpen('save')}><Save /></Button>
+        <Button variant="outline" size="icon" aria-label="Sačuvaj crtež" disabled={!st.all().length} onClick={() => setOpen('save')}><Save /></Button>
         <Button variant="outline" onClick={() => { setRub(false); st.clear() }}><FileUp />Novi crtež</Button>
       </div>
-      {img && <section className="grid gap-3">
-        <h2 className="font-semibold">Stil</h2>
-        <div role="radiogroup" aria-label="Stil" className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-          {STYLES.map(x => (
-            <button key={x.id} type="button" role="radio" aria-checked={st.style === x.id} title={x.hint} onClick={() => { setRub(false); st.setStyle(x.id) }}
-              className={cn('grid gap-1 rounded-lg border p-1.5 text-center text-sm font-medium outline-none transition-shadow focus-visible:ring-3 focus-visible:ring-ring/50', st.style === x.id ? 'border-primary ring-2 ring-primary' : 'hover:bg-muted')}>
-              <Thumb lines={st.thumbs[x.id]} />{x.name}
-            </button>
-          ))}
-        </div>
-        <p className="text-sm text-muted-foreground">{STYLES.find(x => x.id === st.style)!.hint}</p>
-        <Range label="Detalji" value={o.detail} min={0} max={100} onChange={detail => set({ detail })} />
-        {st.style !== 'crtez' && <Range label="Senke" value={o.dark} min={0} max={100} onChange={dark => set({ dark })} />}
-        {['skica', 'srafura', 'konture', 'crtez', 'obris'].includes(st.style) && <Range label="Izbaci sitne crtice" value={o.clean} min={0} max={100} onChange={clean => set({ clean })} />}
-        {STYLES.find(x => x.id === st.style)!.photo && <Range label="Izbledi ivice" value={o.fade} min={0} max={100} onChange={fade => set({ fade })} />}
-        <div className="flex items-center justify-between gap-3">
-          <label className="flex min-h-11 items-center gap-3 text-sm font-medium"><Switch checked={o.invert} onCheckedChange={invert => set({ invert })} />Obrni crno i belo</label>
-          <Button variant="outline" onClick={() => setOpen('crop')}><CropIcon />Iseci</Button>
-        </div>
-      </section>}
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="outline" disabled={!st.box} onClick={paint}><Pencil />Crtaj rukom</Button>
+        <Button variant="outline" onClick={() => setOpen('text')}><Type />{words ? 'Izmeni tekst' : 'Dodaj tekst'}</Button>
+      </div>
+      {img && <StyleSection st={st} off={() => setRub(false)} crop={() => setOpen('crop')} />}
       <section className="grid gap-3">
         <h2 className="font-semibold">Na papiru</h2>
         <Range label="Veličina" value={Math.round(st.lay.scale * 100)} min={5} max={200} show={v => size ? `${v} %, ${Math.round(size[0] / 10)} × ${Math.round(size[1] / 10)} cm` : v + ' %'} onChange={v => st.setLay({ ...st.lay, scale: v / 100 })} />
@@ -82,6 +70,7 @@ export function ArtPanel({ st, rub, setRub, brush, setBrush, next }: { st: Studi
           <Button variant="outline" onClick={() => st.setLay(LAYOUT)}><Maximize />Ceo papir</Button>
           <Button variant={rub ? 'default' : 'outline'} aria-pressed={rub} onClick={() => setRub(!rub)}><Eraser />Gumica</Button>
           <Button variant="outline" disabled={!st.undos} onClick={st.back}><Undo2 />Vrati</Button>
+          {st.redos > 0 && <Button variant="outline" className="col-span-2" onClick={st.again}><Redo2 />Ponovi</Button>}
         </div>
         {rub && <Range label="Veličina gumice" value={brush} min={1} max={25} show={v => v + ' mm'} onChange={setBrush} />}
         <p className="text-sm text-muted-foreground">{rub ? 'Pređi preko linija koje ne želiš.' : KIND === 'android' ? 'Prevuci crtež prstom, a sa dva prsta menjaj veličinu.' : 'Prevuci crtež mišem, a točkićem menjaj veličinu.'}</p>
@@ -92,14 +81,80 @@ export function ArtPanel({ st, rub, setRub, brush, setBrush, next }: { st: Studi
   )
 }
 
-function TextBox({ open, close, st }: { open: boolean; close: () => void; st: Studio }) {
-  const [t, set] = useState(''), [f, setF] = useState('rukopis')
+const FRAMES: { id: Frame; name: string }[] = [{ id: 'bez', name: 'Bez' }, { id: 'linija', name: 'Jedan' }, { id: 'dupla', name: 'Dupli' }, { id: 'krug', name: 'Ovalni' }]
+function StyleSection({ st, off, crop }: { st: Studio; off: () => void; crop: () => void }) {
+  const o = st.opts, set = (d: Partial<ArtOpts>) => st.setOpts({ ...o, ...d }), now = STYLES.find(x => x.id === st.style)!, [g, setG] = useState<GroupId>(now.group), c = now.ctl
+  useEffect(() => setG(STYLES.find(x => x.id === st.style)!.group), [st.src])                                       // eslint-disable-line react-hooks/exhaustive-deps
+  const R = (k: Exclude<Ctl, 'seed' | 'word'>) => c[k] && <Range key={k} label={c[k]} value={o[k]} min={k === 'angle' ? -90 : 0} max={k === 'angle' ? 90 : 100} show={k === 'angle' ? v => v + '°' : undefined} onChange={v => set({ [k]: v })} />
+  const plain = JSON.stringify({ ...o, word: '' }) === JSON.stringify(PRESET)
   return (
-    <Dialog open={open} onOpenChange={v => { if (!v) close() }}><DialogContent>
+    <section className="grid gap-3">
+      <h2 className="font-semibold">Stil</h2>
+      <Pick label="Vrsta stila" cols={2} value={g} items={GROUPS} onPick={setG} />
+      <div role="radiogroup" aria-label="Stil" className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+        {STYLES.filter(x => x.group === g).map(x => (
+          <button key={x.id} type="button" role="radio" aria-checked={st.style === x.id} title={x.hint} onClick={() => { off(); void act(async () => st.setStyle(x.id)) }}
+            className={cn('grid gap-1 rounded-lg border p-1.5 text-center text-sm font-medium outline-none transition-shadow focus-visible:ring-3 focus-visible:ring-ring/50', st.style === x.id ? 'border-primary ring-2 ring-primary' : 'hover:bg-muted')}>
+            <Thumb lines={x.id === 'prazno' ? [] : st.thumbs[x.id]} />{x.name}
+          </button>
+        ))}
+      </div>
+      <p className="text-sm text-muted-foreground"><b className="font-medium text-foreground">{now.name}.</b> {now.hint}.</p>
+      {c.word && <Input aria-label="Tekst od kog se pravi slika" value={o.word} placeholder="VOLIM TE" onChange={e => set({ word: e.target.value })} />}
+      {R('detail')}{R('dark')}
+      {st.style !== 'prazno' && <More label="Još podešavanja">
+        {R('size')}{R('angle')}{R('clean')}
+        {now.photo && <Range label="Izbledi ivice" value={o.fade} min={0} max={100} onChange={fade => set({ fade })} />}
+        <Range label="Svetlina" value={o.light} min={0} max={100} onChange={light => set({ light })} />
+        <Range label="Kontrast" value={o.contrast} min={0} max={100} onChange={contrast => set({ contrast })} />
+        <Range label="Ublaži sitnice na slici" value={o.soft} min={0} max={100} onChange={soft => set({ soft })} />
+        {now.photo && <Range label="Dodaj konture" value={o.edge} min={0} max={100} onChange={edge => set({ edge })} />}
+        <Range label="Drhtava ruka" value={o.wob} min={0} max={100} onChange={wob => set({ wob })} />
+        <p className="text-sm font-medium">Okvir</p><Pick label="Okvir" cols={4} value={o.frame} items={FRAMES} onPick={frame => set({ frame })} />
+        <label className="flex min-h-11 items-center gap-3 text-sm font-medium"><Switch checked={o.invert} onCheckedChange={invert => set({ invert })} />Obrni crno i belo</label>
+      </More>}
+      <div className="flex flex-wrap gap-2">
+        {c.seed && <Button variant="outline" onClick={() => set({ seed: 1 + Math.floor(Math.random() * 1e6) })}><Dices />{c.seed}</Button>}
+        <Button variant={st.solo ? 'default' : 'outline'} aria-pressed={st.solo} disabled={st.cutting} onClick={() => act(st.person)}><UserRound />{st.cutting ? 'Isecam lik…' : 'Samo lik'}</Button>
+        <Button variant="outline" onClick={crop}><CropIcon />Iseci</Button>
+        {!plain && <Button variant="outline" onClick={() => st.setOpts({ ...PRESET, word: o.word })}><RotateCcw />Vrati na početno</Button>}
+      </div>
+    </section>
+  )
+}
+
+const WAYS: { id: TextWay; name: string }[] = [{ id: 'linija', name: 'Tanko' }, { id: 'obris', name: 'Obris' }, { id: 'puno', name: 'Puno' }], ALIGN: { id: TextOpts['align']; name: string }[] = [{ id: 'left', name: 'Levo' }, { id: 'center', name: 'Sredina' }, { id: 'right', name: 'Desno' }]
+type Where = 'top' | 'mid' | 'end'
+const WHERE: { id: Where; name: string }[] = [{ id: 'top', name: 'Iznad' }, { id: 'mid', name: 'Preko' }, { id: 'end', name: 'Ispod' }]
+function TextBox({ open, close, st }: { open: boolean; close: () => void; st: Studio }) {
+  const [o, put] = useState<TextOpts>(TEXT), [l, setL] = useState<Line[]>([]), [mine, setMine] = useState(''), [where, setWhere] = useState<Where>('end'), [size, setSize] = useState(60), file = useRef<HTMLInputElement>(null)
+  const set = (d: Partial<TextOpts>) => put(v => ({ ...v, ...d })), old = st.src?.kind === 'lines' ? st.src.text : undefined, add = !!st.src && !old && !!st.box, fonts = mine ? [...FONTS, { id: 'svoj' as FontId, name: mine, css: '', w: 400, way: 'obris' as TextWay }] : FONTS
+  useEffect(() => { if (open && old) put(old) }, [open])                                                            // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!open || !o.t.trim()) { setL([]); return } let on = true; const t = setTimeout(() => void act(async () => { const x = await textLines(o); if (on) setL(x) }), 150); return () => { on = false; clearTimeout(t) } }, [open, o])
+  const make = () => act(async () => { const x = await textLines(o), all = { ...o }; const lay = old && st.lay; st.showLines(o.t.trim().replace(/\s+/g, ' ').slice(0, 30), x, undefined, all); if (lay) st.setLay(lay); close() })
+  const join = () => act(async () => {
+    const x = await textLines(o), a = bbox(x), b = st.box!, k = (b[2] - b[0]) * size / 100 / Math.max(a[2] - a[0], 1e-6), w = (a[2] - a[0]) * k, h = (a[3] - a[1]) * k, gap = Math.max(b[2] - b[0], b[3] - b[1]) * .04
+    const X = (b[0] + b[2] - w) / 2, Y = where === 'top' ? b[1] - gap - h : where === 'end' ? b[3] + gap : (b[1] + b[3] - h) / 2
+    const n: Rect = [Math.min(b[0], X), Math.min(b[1], Y), Math.max(b[2], X + w), Math.max(b[3], Y + h)]; st.add(x.map(q => q.map(p => [X + (p[0] - a[0]) * k, Y + (p[1] - a[1]) * k])), n); close()
+  })
+  return (
+    <Dialog open={open} onOpenChange={v => { if (!v) close() }}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
       <DialogHeader><DialogTitle>Tekst</DialogTitle></DialogHeader>
-      <Textarea aria-label="Tekst" rows={4} value={t} onChange={e => set(e.target.value)} placeholder="Srećan rođendan!" className="text-base" style={{ fontFamily: FONTS.find(x => x.id === f)!.css }} />
-      <Pick label="Slova" cols={3} value={f} items={FONTS} onPick={setF} />
-      <DialogFooter><Button disabled={!t.trim()} onClick={() => act(async () => { st.showLines(t.trim().slice(0, 30), await textLines(t.trim(), f)); close() })}>Napravi crtež</Button></DialogFooter>
+      <Textarea aria-label="Tekst" rows={3} value={o.t} onChange={e => set({ t: e.target.value })} placeholder="Srećan rođendan!" className="text-base" />
+      <div className="rounded-lg border p-1"><Thumb wide lines={l} /></div>
+      <input ref={file} type="file" hidden accept=".ttf,.otf,.woff,.woff2" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void act(async () => { setMine(await loadFont(f)); set({ font: 'svoj', way: 'obris' }) }) }} />
+      <Pick label="Slova" cols={3} value={o.font} items={fonts} onPick={font => set({ font, way: fonts.find(x => x.id === font)!.way })} />
+      <Button variant="outline" onClick={() => file.current!.click()}><FileUp />Dodaj svoj font</Button>
+      {o.font !== 'linija' && <Pick label="Izgled slova" cols={3} value={o.way} items={WAYS} onPick={way => set({ way })} />}
+      <More label="Još podešavanja">
+        <Pick label="Poravnanje" cols={3} value={o.align} items={ALIGN} onPick={align => set({ align })} />
+        <Range label="Razmak slova" value={o.gap} min={-10} max={100} onChange={gap => set({ gap })} />
+        <Range label="Razmak redova" value={o.lead} min={0} max={150} onChange={lead => set({ lead })} />
+        <Range label="Nagib" value={o.slant} min={-30} max={30} show={v => v + '°'} onChange={slant => set({ slant })} />
+        <Range label="Luk" value={o.arc} min={-100} max={100} onChange={arc => set({ arc })} />
+      </More>
+      {add && <div className="grid gap-3 border-t pt-4"><p className="text-sm font-medium">Mesto na crtežu</p><Pick label="Mesto na crtežu" cols={3} value={where} items={WHERE} onPick={setWhere} /><Range label="Širina teksta" value={size} min={10} max={100} show={v => v + ' %'} onChange={setSize} /></div>}
+      <DialogFooter>{add ? <><Button variant="outline" disabled={!o.t.trim()} onClick={make}>Samo tekst</Button><Button disabled={!o.t.trim()} onClick={join}>Dodaj na crtež</Button></> : <Button disabled={!o.t.trim()} onClick={make}>{old ? 'Izmeni tekst' : 'Napravi crtež'}</Button>}</DialogFooter>
     </DialogContent></Dialog>
   )
 }
@@ -129,7 +184,7 @@ function SaveBox({ open, close, st }: { open: boolean; close: () => void; st: St
       <Input aria-label="Naziv" value={n} onChange={e => set(e.target.value)} />
       <DialogFooter>
         {KIND !== 'android' && <Button variant="outline" disabled={!st.planned} onClick={svg}>Kao SVG</Button>}
-        <Button disabled={!n.trim()} onClick={() => act(async () => { await saved.put({ id: Date.now().toString(36), name: n.trim(), when: Date.now(), lines: st.lines!, box: st.box! }); toast.success('Crtež je sačuvan'); close() })}>Sačuvaj</Button>
+        <Button disabled={!n.trim()} onClick={() => act(async () => { await saved.put({ id: Date.now().toString(36), name: n.trim(), when: Date.now(), lines: st.all(), box: st.box! }); toast.success('Crtež je sačuvan'); close() })}>Sačuvaj</Button>
       </DialogFooter>
     </DialogContent></Dialog>
   )

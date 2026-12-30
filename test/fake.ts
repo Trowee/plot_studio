@@ -7,7 +7,7 @@ export interface Seg { a: number[]; b: number[]; f: number }
 export function fake(speed = 60) {
   const S = {
     state: 'ready', mot: false, pos: [110, 110, 0], off: 0, ps: 'standby', log: [] as string[], down: [] as Seg[], viol: [] as string[], low: [] as Seg[],
-    home: 0, mesh: null as any, meshCmd: '', drop: 0, pace: 100, idle: 3600, t0: Date.now() - 2_000_000, born: Date.now() - 1_990_000, paper: 6, pad: null as null | number[], padZ: 9, db: {} as Record<string, unknown>, shot: '',
+    home: 0, mesh: null as any, meshCmd: '', drop: 0, pace: 100, idle: 3600, t0: Date.now() - 2_000_000, born: Date.now() - 1_990_000, paper: 6, pad: null as null | number[], padZ: 9, db: {} as Record<string, unknown>, shot: '', homed: '', real: 0, file: '', probe: 0,
   }
   const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
   const touches = (p: number[]) => S.pad && p[0] > S.pad[0] && p[0] < S.pad[2] && p[1] > S.pad[1] && p[1] < S.pad[3] ? S.padZ : S.paper
@@ -17,7 +17,14 @@ export function fake(speed = 60) {
     let tm = 0
     for (const l of script.split('\n')) {
       S.log.push(l)
-      if (l === 'G28') { await sleep(300); S.pos = [201.16, 133.34, 5]; S.mot = true; S.home++ }
+      if (l === 'G28') { await sleep(300); S.pos = [201.16, 133.34, 5]; S.mot = true; S.home++; S.homed = 'xyz'; S.real = 0 }
+      else if (l === 'G28 X Y') { await sleep(150); if (S.pos[2] + S.real < 30) S.viol.push('Home X Y prenisko'); S.pos = [-10, 0, S.pos[2]]; S.mot = true; S.homed = 'xyz' }
+      else if (/^SET_KINEMATIC_POSITION Z=/.test(l)) { const z = +l.match(/Z=([\d.]+)/)![1]; S.real += S.pos[2] - z; S.pos = [S.pos[0], S.pos[1], z]; S.mot = true; S.homed = 'xyz' }
+      else if (l === 'PROBE PROBE_SPEED=5 SAMPLES=1') {                   // olovka mora da visi desno od stola, a senzor da bude iznad njega
+        await sleep(200); S.probe++; const [x, y] = S.pos
+        if (x + 35 < 335) S.viol.push('olovka udara u sto'); if (x - 36.16 > 318 || y + 31.66 > 318) S.viol.push('senzor van stola')
+        S.pos = [x, y, .5 - S.real]
+      }
       else if (l.startsWith('BED_MESH_CALIBRATE')) {
         await sleep(150); S.meshCmd = l; const [x0, y0, x1, y1] = [...l.matchAll(/M(?:IN|AX)=([\d.]+),([\d.]+)/g)].flatMap(m => [+m[1], +m[2]])
         S.mesh = { ploter: { mesh_params: { min_x: x0, max_x: x1, min_y: y0, max_y: y1 }, points: Array.from({ length: 6 }, (_, j) => Array.from({ length: 6 }, (_, i) => .01 * i + .02 * j)) } }
@@ -37,7 +44,7 @@ export function fake(speed = 60) {
     }
     await sleep(tm / speed * 1000)
   }
-  const cfg = { stepper_x: { position_min: -12, position_max: 331 }, stepper_y: { position_min: -2, position_max: 331 }, safe_z_home: { home_xy_position: [201.16, 133.34] }, 'probe_eddy_current btt_eddy': { x_offset: -36.16, y_offset: 31.66, z_offset: .5 }, bed_mesh: { mesh_min: [20, 32], mesh_max: [292, 300] } }
+  const cfg = { stepper_x: { position_min: -12, position_max: 331 }, stepper_y: { position_min: -2, position_max: 331 }, stepper_z: { position_max: 482.5 }, force_move: { enable_force_move: true }, safe_z_home: { home_xy_position: [201.16, 133.34] }, 'probe_eddy_current btt_eddy': { x_offset: -36.16, y_offset: 31.66, z_offset: .5 }, bed_mesh: { mesh_min: [20, 32], mesh_max: [292, 300] } }
   let q: Promise<unknown> = Promise.resolve()
   const srv = createServer(async (rq, rs) => {
     const out = (c: number, b: unknown, t = 'application/json') => { rs.writeHead(c, { 'Content-Type': t, 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }); rs.end(Buffer.isBuffer(b) ? b : JSON.stringify(b)) }
@@ -61,11 +68,11 @@ export function fake(speed = 60) {
       if (u.search === '?bed_mesh') return ok({ status: { bed_mesh: { profiles: S.mesh ?? {} } } })
       const now = Date.now()
       return ok({ eventtime: (now - S.t0) / 1000, status: {
-        webhooks: { state: S.state, state_message: '' }, print_stats: { state: S.ps }, toolhead: { estimated_print_time: (now - S.born) / 1000 },
+        webhooks: { state: S.state, state_message: '' }, print_stats: { state: S.ps, filename: S.file, total_duration: 0 }, toolhead: { homed_axes: S.homed, estimated_print_time: (now - S.born) / 1000 },
         stepper_enable: { steppers: { stepper_x: S.mot, stepper_y: S.mot, stepper_z: S.mot } }, gcode_move: { gcode_position: [...S.pos, 0], homing_origin: [0, 0, S.off, 0], speed_factor: S.pace / 100 } } })
     }
-    if (u.pathname === '/printer/emergency_stop') { S.state = 'shutdown'; S.mot = false; return ok('ok') }
-    if (u.pathname === '/printer/firmware_restart') { Object.assign(S, { state: 'ready', mot: false, born: Date.now(), pos: [110, 110, 0] }); return ok('ok') }
+    if (u.pathname === '/printer/emergency_stop') { S.state = 'shutdown'; S.mot = false; S.homed = ''; return ok('ok') }
+    if (u.pathname === '/printer/firmware_restart') { Object.assign(S, { state: 'ready', mot: false, homed: '', real: 0, born: Date.now(), pos: [110, 110, 0] }); return ok('ok') }
     if (u.pathname === '/printer/gcode/script') {
       const p = q.then(() => run(b.script)); q = p.catch(() => {})
       return p.then(() => ok('ok'), e => out(400, { error: { code: 400, message: `{'error': 'WebRequestError', 'message': '${e.message}'}` } }))

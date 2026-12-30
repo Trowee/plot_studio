@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 import type { Pt } from '../src/core/geo'
 import { meshArea, padProblem } from '../src/core/printer'
 import { DEFAULTS } from '../src/core/settings'
-const M = { lim: [0, 0, 325, 325] as any, home: [201.16, 133.34] as Pt, probe: [-36.16, 31.66] as Pt, mesh: [20, 32, 292, 300] as any, eddy: true }
+const M = { lim: [0, 0, 325, 325] as any, home: [201.16, 133.34] as Pt, probe: [-36.16, 31.66] as Pt, mesh: [20, 32, 292, 300] as any, eddy: true, zmax: 482.5, force: true, trip: .5 }
 describe('pena u uglu', () => {
   test('ugao ne smeta Home-u, sredina smeta', () => {
     expect(padProblem({ ...DEFAULTS, pad: [270, 20] }, M)).toBe(''); expect(padProblem({ ...DEFAULTS, pad: [170, 140] }, M)).toMatch(/Home/)

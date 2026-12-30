@@ -1,31 +1,75 @@
 import { makeArt, PRESET, type Gray } from './art'
-import type { Line, Pt } from './geo'
+import { bbox, dist, type Line, type Pt } from './geo'
+import { canWrite, writeLine } from './strokes'
 
 export function toGray(cv: HTMLCanvasElement): Gray {
   const { width: w, height: h } = cv, p = cv.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w, h).data, d = new Float32Array(w * h)
   for (let i = 0; i < d.length; i++) { const a = p[i * 4 + 3] / 255; d[i] = 255 * (1 - a) + a * (.299 * p[i * 4] + .587 * p[i * 4 + 1] + .114 * p[i * 4 + 2]) }
   return { w, h, d }
 }
+/** Deo slike u pikselima i veličina crteža koji od njega nastaje. */
+export function part(im: ImageBitmap, crop: [number, number, number, number], max: number) {
+  const sx = crop[0] * im.width, sy = crop[1] * im.height, sw = Math.max(8, (crop[2] - crop[0]) * im.width), sh = Math.max(8, (crop[3] - crop[1]) * im.height), k = max / Math.max(sw, sh)
+  return { sx, sy, sw, sh, k, w: Math.max(8, Math.round(sw * k)), h: Math.max(8, Math.round(sh * k)) }
+}
 /** crop je 0..1 u odnosu na sliku */
 export function grayOf(im: ImageBitmap, crop: [number, number, number, number], max: number): Gray {
-  const sx = crop[0] * im.width, sy = crop[1] * im.height, sw = Math.max(8, (crop[2] - crop[0]) * im.width), sh = Math.max(8, (crop[3] - crop[1]) * im.height), k = max / Math.max(sw, sh)
-  const cv = document.createElement('canvas'); cv.width = Math.max(8, Math.round(sw * k)); cv.height = Math.max(8, Math.round(sh * k))
+  const { sx, sy, sw, sh, w, h } = part(im, crop, max), cv = document.createElement('canvas'); cv.width = w; cv.height = h
   const c = cv.getContext('2d', { willReadFrequently: true })!; c.imageSmoothingQuality = 'high'; c.drawImage(im, sx, sy, sw, sh, 0, 0, cv.width, cv.height)
   return toGray(cv)
 }
-export const FONTS = [
-  { id: 'ravno', name: 'Obično', css: '"Geist Variable", sans-serif', w: 300 },
-  { id: 'rukopis', name: 'Rukopis', css: '"Segoe Script", "Dancing Script", cursive', w: 400 },
-  { id: 'knjiga', name: 'Knjiški', css: 'Georgia, "Noto Serif", serif', w: 400 },
+/** Isečen lik: umesto pozadine ide najsvetliji ton lika, da belina ne potamni lice. */
+export function soloGray(im: ImageBitmap, crop: [number, number, number, number], max: number, invert: boolean, face?: Pt[]): Gray {
+  const { sx, sy, sw, sh, w, h } = part(im, crop, max), cv = document.createElement('canvas'); cv.width = w; cv.height = h
+  const c = cv.getContext('2d', { willReadFrequently: true })!; c.imageSmoothingQuality = 'high'; c.drawImage(im, sx, sy, sw, sh, 0, 0, w, h)
+  const p = c.getImageData(0, 0, w, h).data, d = new Float32Array(w * h), lum = (i: number) => .299 * p[i] + .587 * p[i + 1] + .114 * p[i + 2], on: number[] = []
+  for (let i = 0; i < p.length; i += 12) if (p[i + 3] > 200) on.push(lum(i))
+  on.sort((a, b) => a - b)
+  const mask = new Float32Array(w * h), lo = on[Math.floor(on.length * .02)] ?? 0, hi = on[Math.floor(on.length * .97)] ?? 255, bg = invert ? lo : hi
+  for (let i = 0; i < d.length; i++) { const a = mask[i] = p[i * 4 + 3] / 255; d[i] = bg * (1 - a) + a * Math.min(hi, Math.max(lo, lum(i * 4))) }
+  return { w, h, d, mask, face: face?.map(([x, y]) => [(x - crop[0]) / (crop[2] - crop[0]) * w, (y - crop[1]) / (crop[3] - crop[1]) * h] as Pt) }
+}
+export type FontId = 'linija' | 'ravno' | 'rukopis' | 'knjiga' | 'strip' | 'kucaca' | 'debela' | 'svoj'
+export type TextWay = 'linija' | 'obris' | 'puno'
+export const FONTS: { id: FontId; name: string; css: string; w: number; way: TextWay }[] = [
+  { id: 'linija', name: 'Za ploter', css: '"Geist Variable", sans-serif', w: 300, way: 'linija' },
+  { id: 'rukopis', name: 'Rukopis', css: '"Segoe Script", "Dancing Script", cursive', w: 400, way: 'linija' },
+  { id: 'ravno', name: 'Obično', css: '"Geist Variable", sans-serif', w: 300, way: 'linija' },
+  { id: 'knjiga', name: 'Knjiški', css: 'Georgia, "Noto Serif", serif', w: 400, way: 'obris' },
+  { id: 'strip', name: 'Strip', css: '"Comic Sans MS", "Comic Neue", casual, cursive', w: 400, way: 'linija' },
+  { id: 'kucaca', name: 'Mašina', css: '"Courier New", "Cutive Mono", monospace', w: 400, way: 'linija' },
+  { id: 'debela', name: 'Debelo', css: 'Impact, "Arial Black", "Roboto Condensed", sans-serif', w: 900, way: 'obris' },
 ]
-export async function textLines(t: string, font: string): Promise<Line[]> {
-  const f = FONTS.find(x => x.id === font) ?? FONTS[0], L = t.split('\n').map(s => s.trimEnd()), n = Math.max(...L.map(a => a.length)), fs = Math.max(70, Math.min(150, 2600 / Math.max(1, n)))
-  const css = `${f.w} ${fs}px ${f.css}`; await document.fonts.load(css, t).catch(() => {})
-  const cv = document.createElement('canvas'), x = cv.getContext('2d', { willReadFrequently: true })!; x.font = css
-  cv.width = Math.min(4000, Math.ceil(Math.max(...L.map(a => x.measureText(a).width)) + fs)); cv.height = Math.ceil(L.length * fs * 1.35 + fs * .6)
-  x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); x.fillStyle = '#000'; x.font = css
-  L.forEach((a, i) => x.fillText(a, fs / 2, fs * 1.15 + i * fs * 1.35))
-  return makeArt('crtez', toGray(cv), { ...PRESET, clean: 0 })
+export interface TextOpts { t: string; font: FontId; way: TextWay; align: 'left' | 'center' | 'right'; gap: number; lead: number; slant: number; arc: number }
+export const TEXT: TextOpts = { t: '', font: 'linija', way: 'linija', align: 'left', gap: 0, lead: 50, slant: 0, arc: 0 }
+let own = ''
+/** Korisnikov TTF, OTF ili WOFF font. Važi dok je aplikacija otvorena. */
+export async function loadFont(f: File) {
+  const name = 'svoj' + Date.now()
+  try { const x = new FontFace(name, await f.arrayBuffer()); await x.load(); document.fonts.add(x) } catch { throw Error('Ovaj font ne mogu da otvorim. Treba TTF, OTF ili WOFF') }
+  own = name; return f.name.replace(/\.[^.]+$/, '')
+}
+const LX = { left: 0, center: .5, right: 1 }
+export async function textLines(o: TextOpts): Promise<Line[]> {
+  const L = o.t.split('\n').map(s => s.trimEnd()); let out: Line[] = [], fs = 14, y0 = 0
+  if (o.font === 'linija' && canWrite(L.join('\n'))) {                                                              // slova od jedne linije, bez slike
+    const R = L.map(t => writeLine(t, 2 + o.gap * .08)), W = Math.max(...R.map(r => r.w)); y0 = 10
+    R.forEach((r, i) => { for (const l of r.l) out.push(l.map(p => [p[0] + (W - r.w) * LX[o.align], p[1] + 10 + i * fs * (.8 + o.lead / 100)] as Pt)) })
+  } else {
+    const f = FONTS.find(x => x.id === o.font), n = Math.max(1, ...L.map(a => a.length)); fs = Math.max(70, Math.min(150, 2600 / n))
+    const css = o.font === 'svoj' ? `${fs}px "${own}", sans-serif` : `${f!.w} ${fs}px ${f!.css}`; await document.fonts.load(css, o.t).catch(() => {})
+    const cv = document.createElement('canvas'), x = cv.getContext('2d', { willReadFrequently: true })!, prep = () => { x.font = css; if ('letterSpacing' in x) x.letterSpacing = `${o.gap * fs * .008}px` }; prep()
+    const W = Math.max(...L.map(a => x.measureText(a).width)), step = fs * (.85 + o.lead / 100); y0 = fs * 1.15
+    cv.width = Math.min(4000, Math.ceil(W + fs)); cv.height = Math.min(5000, Math.ceil((L.length - 1) * step + fs * 1.95)); x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); x.fillStyle = '#000'; prep()
+    L.forEach((a, i) => x.fillText(a, fs / 2 + (W - x.measureText(a).width) * LX[o.align], fs * 1.15 + i * step))
+    out = o.way === 'linija' ? makeArt('crtez', toGray(cv), { ...PRESET, clean: 0 }) : makeArt('obris', toGray(cv), { ...PRESET, clean: 0, detail: 50, dark: o.way === 'puno' ? 100 : 0, size: 20 })
+  }
+  if (!out.length || (!o.slant && !o.arc)) return out
+  const k = Math.tan(o.slant * Math.PI / 180), [a, b, c, d] = bbox(out), w = c - a, A = o.arc / 100 * Math.PI, up = A > 0, r = A ? Math.max(w / Math.abs(A), (d - b) * 1.15) : 0
+  return out.map(l => {
+    const p: Line = [l[0]]; for (let i = 1; i < l.length; i++) { const u = l[i - 1], v = l[i], m = A ? Math.ceil(dist(u, v) / (fs * .06)) : 1; for (let j = 1; j <= m; j++) p.push([u[0] + (v[0] - u[0]) * j / m, u[1] + (v[1] - u[1]) * j / m]) }
+    return p.map(([x, y]) => { x += (y0 - y) * k; if (!A) return [x, y] as Pt; const t = (x - (a + c) / 2) / r, q = up ? r + (y0 - y) : r - (y0 - y); return [q * Math.sin(t), up ? -q * Math.cos(t) : q * Math.cos(t)] as Pt })
+  })
 }
 export function svgLines(t: string): Line[] {
   const d = new DOMParser().parseFromString(t, 'image/svg+xml'), r = d.documentElement
@@ -55,6 +99,8 @@ export function svgLines(t: string): Line[] {
   if (!out.length) throw Error('SVG nema linija. Tekst u njemu prvo pretvori u krive')
   return out
 }
+/** Telefon ume da sakrije nastavak fajla, pa se G-code prepoznaje i po sadržaju. */
+export const isGcode = (t: string) => (t.match(/^\s*(?:N\d+\s+)?G0?[0123]\s[^\n]*[XY]\s*-?[\d.]/gmi) ?? []).length >= 3
 export function gcodeLines(t: string): Line[] {
   let x = 0, y = 0, z = 0, abs = true, on: boolean | null = null
   const mv: { a: Pt; P: Pt[]; z: number; g: number; on: boolean | null }[] = []

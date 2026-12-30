@@ -52,13 +52,21 @@ function brief(p: Snap, id: StepId, planned: Planned | null) {
 function Empty({ title, text, children }: { title: string; text: string; children?: ReactNode }) { return <div className="grid justify-items-start gap-3 rounded-xl border p-5"><h2 className="text-lg font-semibold">{title}</h2><p className="text-muted-foreground">{text}</p>{children}</div> }
 
 function HomeStep({ p }: { p: Snap }) {
-  const s = p.s, [m, setM] = useState(s.level && !s.mesh), [ask, setAsk] = useState(false), under = s.foam > 0
+  const s = p.s, [m, setM] = useState(s.level && !s.mesh), [ask, setAsk] = useState(false), under = s.foam > 0, busy = p.busy === 'Home'
+  if (p.aside && !busy) return <>
+    <p className="font-medium">Pogledaj štampač: da li olovka visi u prazno, desno od stola?</p>
+    <p className="text-sm text-muted-foreground">Glava će se spustiti skoro do stola, a olovka i oko 6 mm ispod njegove ivice. Ispod olovke i ispod dizne ne sme biti ničega: ni stola, ni pene, ni kabla.</p>
+    <Button size="lg" onClick={() => act(() => printer.homePenDown())}><Check />Visi u prazno, spusti</Button>
+    <Button variant="outline" onClick={() => printer.cancelAside()}><X />Ne visi, odustani</Button>
+  </>
   return <>
     <p className="text-sm text-muted-foreground">Štampač nađe svoj početak. Jednom na početku, pa crtaš koliko hoćeš.</p>
     <label className="flex min-h-11 items-center gap-3"><Switch checked={m} onCheckedChange={setM} /><span className="text-sm"><span className="font-medium">Izmeri i neravnine stola</span><span className="block text-muted-foreground">{s.mesh ? `Poslednji put ${s.mesh.when}, razlika ${nf(s.mesh.span, 2)} mm` : 'Uradi prvi put, da olovka svuda jednako piše'}</span></span></label>
-    <Button size="lg" disabled={!!p.busy} onClick={() => setAsk(true)}><Home />{p.busy === 'Home' ? p.msg || 'Radim Home…' : 'Uradi Home'}</Button>
-    <Ask open={ask} title="Je l' olovka podignuta?" yes="Jeste, kreni" onClose={() => setAsk(false)} onYes={() => act(() => printer.home(m))}
-      text={<>Popusti olovku i podigni je bar 1 cm, ili je izvadi. Inače udari u sto.{under && ' Skloni i penu ispod papira.'}{s.padMode === 'station' && (s.pad ? ' Pena u uglu ostaje gde jeste.' : m ? <b className="mt-2 block text-foreground">Sto sada mora biti prazan. Ako si već zalepio penu u ugao, skini je. Zalepićeš je u sledećem koraku.</b> : '')}</>} />
+    <Button size="lg" disabled={!!p.busy} onClick={() => setAsk(true)}><Home />{busy ? p.msg || 'Radim Home…' : 'Home bez olovke'}</Button>
+    {!p.penHome && <><Button size="lg" variant="outline" disabled={!!p.busy || m} onClick={() => act(() => printer.homePen())}><PenLine />Home sa stegnutom olovkom</Button>
+      <p className="text-sm text-muted-foreground">{m ? 'Neravnine se mere samo bez olovke, jer glava tada ide nisko preko celog stola.' : 'Glava se digne 5 cm i ode skroz desno, da olovka visi van stola. Pre spuštanja te pita da proveriš.'}</p></>}
+    <Ask open={ask} title="Je l' olovka izvađena?" yes="Jeste, kreni" onClose={() => setAsk(false)} onYes={() => act(() => printer.home(m))}
+      text={<>Izvadi je ili je podigni bar 1 cm u držaču. Glava se spušta nasred stola i olovka bi udarila.{under && ' Skloni i penu ispod papira.'}{s.padMode === 'station' && (s.pad ? ' Pena u uglu ostaje gde jeste.' : m ? <b className="mt-2 block text-foreground">Sto sada mora biti prazan. Ako si već zalepio penu u ugao, skini je. Zalepićeš je u sledećem koraku.</b> : '')}</>} />
   </>
 }
 function PadStep({ p }: { p: Snap }) {

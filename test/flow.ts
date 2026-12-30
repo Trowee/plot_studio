@@ -60,14 +60,33 @@ export const flow = (mode: 'station' | 'paper', run?: (n: Net) => Runner) => des
     S.drop = 6; await A.p.draw(plan); expect(g().err).toMatch(/MCU/); expect(g().job!.state).toBe('paused'); expect(S.pos[2]).toBeGreaterThanOrEqual(12)
     await A.p.resume(); expect(g().job!.state).toBe('done')
   }, 30000)
-  test('nova instanca preuzima stanje; ručno pomeranje bez aplikacije traži Home', async () => {
+  test('kraj crteža diže olovku bar 10 cm iznad stola', async () => { expect(S.pos[2]).toBeGreaterThanOrEqual(106); expect(S.log.slice(-4).join()).toMatch(/G1 Z106.*G1 X/) })
+  test('podizanje i spuštanje olovke dok se traže uglovi', async () => {
+    await A.p.toPad(); await A.p.penSet(); const z = S.pos[2], home = S.home
+    await A.p.height(1); expect(g().err).toBe(''); expect(S.pos[2]).toBeGreaterThan(z + 10); expect(g().pen).toBe(true); expect(g().homed).toBe(true)
+    const hi = S.pos[2]; await A.p.jog(5, 0); expect(S.pos[2]).toBe(hi)
+    for (let i = 0; i < 9; i++) await A.p.height(-1); expect(S.pos[2]).toBeGreaterThanOrEqual(z + 3.9); expect(S.pos[2]).toBeLessThan(hi)
+    await A.p.toPad(); await A.p.penSet(); await A.p.jog(5, 0); expect(S.pos[2]).toBeGreaterThan(z + 10)                              // sa papira nikad ne kreće vučući olovku
+    expect(S.home).toBe(home); expect(S.low).toEqual([]); expect(S.viol).toEqual([])
+  })
+  test('nova instanca preuzima stanje; ručno pomeranje bez aplikacije ne gubi Home, a obična štampa traži olovku', async () => {
     const C = device(host, 'c'); await C.p.poll(); expect(C.p.get().homed).toBe(true); expect(C.p.get().pen).toBe(true); expect(C.p.get().s.paper).toEqual([25, 20, 225, 260])
-    const keep = [...S.pos]; S.pos = [50, 50, 30]; const D = device(host, 'd'); await D.p.poll(); expect(D.p.get().homed).toBe(false); S.pos = keep
+    const keep = [...S.pos]; S.pos = [50, 50, 30]; const D = device(host, 'd'); await D.p.poll(); expect(D.p.get().homed).toBe(true); expect(D.p.get().pen).toBe(true)
+    S.file = 'kocka.gcode'; await D.p.poll(); expect(D.p.get().homed).toBe(true); expect(D.p.get().pen).toBe(false); S.file = ''; S.pos = keep
+  })
+  test('Home sa stegnutom olovkom: digne, skloni van stola, pita, pa tek onda spusti', async () => {
+    await A.p.homePenDown(); expect(g().err).toMatch(/skloni/); expect(S.probe).toBe(0)
+    S.mot = false; S.homed = ''; S.pos = [150, 100, 9]; S.real = 0; await A.p.poll(); expect(g().homed).toBe(false)     // motori su se ugasili dok je olovka na papiru
+    const n = S.log.length; await A.p.homePen(); expect(g().err).toBe(''); expect(g().aside).toBe(true); expect(g().homed).toBe(false); expect(S.probe).toBe(0)
+    const l = S.log.slice(n); expect(l.findIndex(x => /^G1 Z50/.test(x))).toBeLessThan(l.indexOf('G28 X Y')); expect(l).not.toContain('G28'); expect(S.pos[0]).toBe(325)
+    await A.p.homePenDown(); expect(g().err).toBe(''); expect(S.probe).toBe(1); expect(g().homed).toBe(true); expect(g().aside).toBe(false)
+    expect(S.pos[2]).toBe(50); expect(S.real).toBeCloseTo(0, 1); expect(S.viol).toEqual([])
+    await A.p.homePen(); S.pos = [100, 100, 50]; await A.p.homePenDown(); expect(g().err).toMatch(/pomerena/); expect(S.probe).toBe(1); await A.p.home(false); expect(g().homed).toBe(true)
   })
   test('blokade: offset, štampa, motori, hitno, restart', async () => {
     S.off = .2; await A.p.jog(1, 0); expect(g().err).toMatch(/offset/); S.off = 0
     S.ps = 'printing'; await A.p.jog(1, 0); expect(g().err).toMatch(/štampa/); S.ps = 'standby'
-    await A.p.home(false); S.mot = false; await A.p.poll(); S.mot = true; await A.p.poll(); expect(g().homed).toBe(false); expect(g().pen).toBe(false)
+    await A.p.home(false); S.mot = false; await A.p.poll(); expect(g().err).toMatch(/novi Home/); S.mot = true; await A.p.poll(); expect(g().homed).toBe(false); expect(g().pen).toBe(false)
     await A.p.home(false); expect(g().homed).toBe(true); S.born = Date.now(); await A.p.poll(); expect(g().homed).toBe(false)
     await A.p.home(false); await A.p.estop(); await A.p.poll(); expect(g().ready).toBe(false); await A.p.restart(); await A.p.poll(); expect(g().ready).toBe(true); expect(g().homed).toBe(false)
   })

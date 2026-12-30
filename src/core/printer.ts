@@ -1,21 +1,25 @@
 import { Stop, dist, makePlan, type Layout, type Line, type Plan, type Pt, type Rect } from './geo'
 import { baseUrl, type Net } from './net'
 import { Q, blocked, type Runner, type RunStatus } from './runner'
-import { DEFAULTS, PAPERS, RANGE, SPEEDS, type Settings } from './settings'
+import { DEFAULTS, PAPERS, RANGE, SPEEDS, paperSize, type Settings } from './settings'
 
 const BASE = 6            // dizna iznad podloge kad vrh olovke dodiruje papir (mm)
+const RISE = 50, EDGE = 332  // podizanje pre Home-a; sve desno od ove tačke je van stola
+const PARK = 100          // koliko je vrh olovke iznad stola kad je crtež gotov
 const Z_F = 600, ROWS = 5, CHUNK = 24, SPAN = 150, SQ_PAD = 2
 /** Šta glava zauzima oko dizne kad je nisko (levo, napred, desno, nazad), sa Eddy senzorom i držačem. */
 const HEAD: Rect = [-60, -40, 55, 55]
 const DB = '/server/database/item'
 
-export interface Machine { lim: Rect; home: Pt; probe: Pt; mesh: Rect | null; eddy: boolean }
+export interface Machine { lim: Rect; home: Pt; probe: Pt; mesh: Rect | null; eddy: boolean; zmax: number; force: boolean; trip: number }
 interface Busy { name: string; dev: string; t: number; run?: string; i?: number; n?: number }
-interface Live { sid: number; homed: boolean; pen: boolean; pos: Pt | number[]; busy: Busy | null }
+interface Live { sid: number; homed: boolean; pen: boolean; pos: Pt | number[]; busy: Busy | null; print?: string }
 export interface JobView { plan: Plan; line: number; state: 'running' | 'paused' | 'done'; ms: number; pct: number }
 export interface Snap {
   online: boolean; neterr: string; ready: boolean; kmsg: string; homed: boolean; pen: boolean; atPad: boolean; pos: number[]
   busy: string | null; other: Busy | null; want: string | null; msg: string; err: string; s: Settings; job: JobView | null; m: Machine | null; pace: number
+  /** Glava je sklonjena desno, čeka potvrdu da olovka visi van stola. */
+  aside: boolean; penHome: string
 }
 export interface Env { net: () => Net; runner: Runner; dev: string; store?: { get(k: string): string | null; set(k: string, v: string): void } }
 
@@ -30,11 +34,14 @@ export function padOnBed(s: Settings): Rect | null {
 }
 const headAt = (x: number, y: number): Rect => [x + HEAD[0], y + HEAD[1], x + HEAD[2], y + HEAD[3]]
 
+/** Mesto za Home olovke: 160,160 kao i do sada, a na manjem stolu njegova sredina. */
+const mid = (m: Machine): Pt => [Math.min(160, (m.lim[0] + m.lim[2]) / 2), Math.min(160, (m.lim[1] + m.lim[3]) / 2)]
+
 /** Zašto pena na tom mestu ne može da ostane zalepljena, ili prazno. */
 export function padProblem(s: Settings, m: Machine): string {
   const p = padOnBed(s)
   if (!p) return ''
-  if (hit(headAt(m.home[0], m.home[1]), p) || hit(headAt(160, 160), p)) return 'Pena je previše blizu mesta gde se glava spušta za Home. Pomeri je bliže uglu'
+  if (hit(headAt(m.home[0], m.home[1]), p) || hit(headAt(...mid(m)), p)) return 'Pena je previše blizu mesta gde se glava spušta za Home. Pomeri je bliže uglu'
   if (s.paper && hit([s.paper[0] + s.dx, s.paper[1] + s.dy, s.paper[2] + s.dx, s.paper[3] + s.dy], p)) return 'Pena je ispod papira. Pomeri papir ili penu'
   return ''
 }
@@ -66,10 +73,10 @@ export class Printer {
   m: Machine | null = null
   private st: any = null
   private live: Live | null = null
-  private online = false; private neterr = ''; private trust = false; private pen = false; private atPad = false
+  private online = false; private neterr = ''; private aside = false; private print = ''; private trust = false; private pen = false; private atPad = false
   private busy: string | null = null; private want: string | null = null; private msg = ''; private err = ''; private pace = 100
   private job: { plan: Plan; run: string; i: number; ends: number[]; state: JobView['state']; ms: number; base: number } | null = null
-  private lastPoll = 0; private listeners = new Set<() => void>(); private snapshot!: Snap; private loaded = false; private polling = false
+  private listeners = new Set<() => void>(); private snapshot!: Snap; private loaded = false; private polling = false
   constructor(private env: Env) {
     try { const c = env.store?.get('settings'); if (c) this.s = { ...DEFAULTS, ...JSON.parse(c) } } catch { /* pokvaren zapis nije bitan */ }
     this.emit()
@@ -80,7 +87,7 @@ export class Printer {
     const j = this.job, other = this.other()
     this.snapshot = {
       online: this.online, neterr: this.neterr, ready: this.st?.webhooks.state === 'ready', kmsg: this.st?.webhooks.state_message ?? '', homed: this.trust, pen: this.pen, atPad: this.atPad,
-      pos: this.pos(), busy: this.busy, other, want: this.want, msg: this.msg, err: this.err, s: this.s, m: this.m, pace: this.pace,
+      pos: this.pos(), busy: this.busy, other, want: this.want, msg: this.msg, err: this.err, s: this.s, m: this.m, pace: this.pace, aside: this.aside, penHome: this.m ? this.sidePoint(true) as string : '',
       job: j && { plan: j.plan, line: j.i ? j.ends[j.i - 1] : 0, state: j.state, ms: j.base + j.ms, pct: Math.round(100 * j.i / Math.max(1, j.ends.length)) },
     }
     this.listeners.forEach(f => f())
@@ -94,7 +101,7 @@ export class Printer {
   private sid = 0
 
   /** Nova adresa štampača: ništa staro ne važi. */
-  reset() { this.st = null; this.live = null; this.m = null; this.loaded = false; this.trust = this.pen = this.atPad = this.online = false; this.job = null; this.lastPoll = 0; this.err = this.msg = this.neterr = ''; this.emit() }
+  reset() { this.st = null; this.live = null; this.m = null; this.loaded = false; this.trust = this.pen = this.atPad = this.aside = this.online = false; this.job = null; this.err = this.msg = this.neterr = ''; this.emit() }
 
   private async load() {
     const c = (await this.net().get('/printer/objects/query?configfile=settings')).status.configfile.settings
@@ -106,6 +113,7 @@ export class Printer {
       lim: [Math.max(0, x.position_min), Math.max(0, y.position_min), x.position_max - 6, y.position_max - 6],
       home: two(c.safe_z_home?.home_xy_position, [(x.position_max) / 2, (y.position_max) / 2]),
       probe: [+(p?.x_offset ?? 0), +(p?.y_offset ?? 0)], mesh: bm ? [a[0], a[1], b[0], b[1]] : null, eddy: /eddy/.test(pk ?? ''),
+      zmax: +(c.stepper_z?.position_max ?? 200), force: !!c.force_move?.enable_force_move, trip: +(p?.descend_z ?? p?.z_offset ?? 0),
     }
     const s = await this.item('settings')
     if (s) this.s = { ...DEFAULTS, ...s }
@@ -121,38 +129,40 @@ export class Printer {
   }
   private async publish(busy: Busy | null = null, force = false) {
     if (!force && this.other()) return                                   // ne diraj zapis uređaja koji upravo radi
-    this.live = { sid: this.sid, homed: this.trust, pen: this.pen, pos: this.pos(), busy }
+    this.live = { sid: this.sid, homed: this.trust, pen: this.pen, pos: this.pos(), busy, print: this.print }
     await this.put('live', this.live)
   }
 
-  /** Čita štampač i odlučuje da li se poziciji sme verovati. */
+  /**
+   * Čita štampač i odlučuje da li se poziciji sme verovati. Pomeranje iz Fluidd-a ili sa ekrana štampača je u redu:
+   * Klipper sam zna gde je glava dok se motori ne ugase ili se ne restartuje.
+   */
   private async read() {
     const r = await this.net().get(Q), st = r.status, now = r.eventtime as number, sid = now - st.toolhead.estimated_print_time
-    const e = st.stepper_enable.steppers, on = !!(e.stepper_x && e.stepper_y && e.stepper_z) && st.webhooks.state === 'ready'
-    const pos = st.gcode_move.gcode_position as number[]
-    const same = (p?: ArrayLike<number>) => !!p && [0, 1, 2].every(i => Math.abs(p[i] - pos[i]) < .06)
-    const had = this.trust, gap = this.lastPoll && Date.now() - this.lastPoll > 8000, prev = this.st ? this.pos() : undefined
+    const e = st.stepper_enable.steppers, on = !!(e.stepper_x && e.stepper_y && e.stepper_z) && st.webhooks.state === 'ready' && /x.*y.*z/.test(st.toolhead.homed_axes ?? 'xyz')
+    const had = this.trust, ps = st.print_stats, print = `${ps.filename ?? ''}|${Math.round(ps.total_duration ?? 0)}`
     if (had && sid - this.sid > 2) this.trust = false                                       // štampač je u međuvremenu restartovan
     if (!on) this.trust = false
-    else if (had && gap && !this.busy && !same(prev) && !same((await this.item('live'))?.pos)) this.trust = false
-    this.st = st; this.now = now; this.sid = sid; this.lastPoll = Date.now(); this.online = true; this.neterr = ''
+    if (this.print && print !== this.print) this.pen = this.atPad = false                   // između je bila obična štampa, olovka je sigurno skidana
+    this.print = print; this.st = st; this.now = now; this.sid = sid; this.online = true; this.neterr = ''
+    if (st.webhooks.state !== 'ready') this.aside = false
     if (this.busy !== 'Home' && !this.trust) {
       this.pen = false; this.atPad = false
-      if (had) { this.err = 'Štampač više ne zna gde je glava. Podigni olovku i uradi Home'; await this.publish().catch(() => {}) }
+      if (had) { this.err = 'Motori su se ugasili ili je štampač restartovan. Treba novi Home, može i sa olovkom'; await this.publish().catch(() => {}) }
     }
-    return { on, same }
+    return { on }
   }
   async poll() {
     if (this.polling) return
     this.polling = true
     try {
       if (!this.loaded) await this.load()
-      const wasOther = this.other(), { on, same } = await this.read()
+      const wasOther = this.other(), { on } = await this.read()
       if (!this.busy) {
         const l = await this.item('live') as Live | null
         this.live = l
         const fresh = l?.busy && l.busy.dev !== this.env.dev && Math.abs(this.now - l.busy.t) < 15
-        if (l && on && Math.abs(l.sid - this.sid) < 5 && (l.homed && (same(l.pos) || fresh))) { this.trust = true; this.pen = l.pen }
+        if (l && on && Math.abs(l.sid - this.sid) < 5 && l.homed) { this.trust = true; this.pen = l.pen && (!l.print || l.print === this.print) }
         else if (l && !l.homed && !fresh) { this.trust = false; this.pen = false }
         if (wasOther || fresh) { const s = await this.item('settings'); if (s) this.s = { ...DEFAULTS, ...s } }
         await this.restore()
@@ -170,7 +180,7 @@ export class Printer {
     if (this.st.webhooks.state !== 'ready') throw new Stop('Štampač nije spreman. Klikni Restartuj')
     if (['printing', 'paused'].includes(this.st.print_stats.state)) throw new Stop('Obična štampa je u toku')
     if (!homed) return
-    if (!this.trust) throw new Stop('Štampač ne zna gde je glava. Podigni olovku i uradi Home')
+    if (!this.trust) throw new Stop('Štampač ne zna gde je glava. Prvo uradi Home')
     const b = blocked(this.st)
     if (b) throw new Stop(b)
   }
@@ -214,7 +224,7 @@ export class Printer {
   private zup(extra = 0) { return `G1 Z${(this.up() + extra).toFixed(2)} F${Z_F}` }
   private head() { return ['G90', 'BED_MESH_CLEAR', 'M220 S100', `M204 S${Math.round(this.s.accel)}`] }
   private raise() { return [...this.head(), ...(this.pos()[2] < this.up() - .01 ? [this.zup()] : [])] }
-  private parkG() { const L = this.m!.lim; return ['G90', 'M220 S100', this.zup(10), this.g(L[0] + 5, Math.min(300, L[3]), this.s.travel), 'M400'].join('\n') }
+  private parkG() { const L = this.m!.lim; return ['G90', 'M220 S100', `G1 Z${Math.min(this.m!.zmax - 5, Math.max(this.up() + 10, BASE + PARK)).toFixed(2)} F${Z_F}`, this.g(L[0] + 5, Math.min(300, L[3]), this.s.travel), 'M400'].join('\n') }
 
   // ---------------------------------------------------------------- pokretanje
   private async run(name: string, fn: () => Promise<void>) {
@@ -228,15 +238,62 @@ export class Printer {
     finally { clearInterval(beat); this.busy = null; await this.publish().catch(() => {}); this.emit() }
     return !this.err
   }
+  /** Podigne glavu i kad štampač ne zna gde je, da se olovka ne vuče dok traži X i Y. */
+  private rise() {
+    const m = this.m!, z = Math.max(0, this.pos()[2]), up = Math.min(RISE, m.zmax - 5 - z), known = /z/.test(this.st.toolhead.homed_axes ?? '')
+    if (up < 1) return []
+    if (known) return [`G1 Z${(z + up).toFixed(2)} F${Z_F}`]
+    return m.force ? ['SET_KINEMATIC_POSITION Z=0 SET_HOMED=Z', `G1 Z${up.toFixed(2)} F${Z_F}`] : []
+  }
+  /** Mesto uz desnu ivicu gde olovka visi van stola, a senzor je još iznad njega. Uz `why` vraća zašto to ne može. */
+  private sidePoint(why = false): Pt | string {
+    const m = this.m!, s = this.s, x = m.lim[2], y = m.home[1], p = s.padMode === 'station' ? padOnBed(s) : null
+    const no = !m.force || !m.eddy || !(m.trip > 0 && m.trip < 5) ? 'Ovaj štampač ne podržava Home sa olovkom'
+      : x + s.dx < EDGE + 10 ? 'Olovka na ovom držaču ne može da visi van stola'
+      : p && hit(headAt(x, y), p) ? 'Pena je na mestu gde bi se glava spustila' : ''
+    if (why) return no
+    if (no) throw new Stop(no)
+    return [x, y]
+  }
+  /** Home sa stegnutom olovkom, prvi deo: digni, nađi X i Y, pa glavu skroz desno. */
+  homePen() {
+    return this.run('Home', async () => {
+      await this.check(false)
+      const [x, y] = this.sidePoint() as Pt
+      this.trust = this.pen = this.atPad = this.aside = false; this.job = null
+      await this.publish({ name: 'Home', dev: this.env.dev, t: this.now })
+      await this.send('M104 S0', 'M140 S0', 'G90', 'M220 S100', 'BED_MESH_CLEAR', ...this.rise(), 'G28 X Y', this.g(x, y, 80), 'M400')
+      await this.read(); this.aside = true
+    })
+  }
+  /** Drugi deo, tek kad korisnik potvrdi da olovka visi u prazno: Eddy nađe visinu stola. */
+  homePenDown() {
+    return this.run('Home', async () => {
+      await this.check(false)
+      if (!this.aside) throw new Stop('Prvo skloni glavu u stranu')
+      const [x, y] = this.sidePoint() as Pt, at = this.pos(), top = this.m!.zmax - 5
+      if (Math.abs(at[0] - x) > .1 || Math.abs(at[1] - y) > .1 || !/x.*y.*z/.test(this.st.toolhead.homed_axes ?? '')) { this.aside = false; throw new Stop('Glava je pomerena. Kreni Home iz početka') }
+      this.aside = false
+      await this.send('G90', `SET_KINEMATIC_POSITION Z=${top}`, 'PROBE PROBE_SPEED=5 SAMPLES=1', 'M400')
+      await this.read()
+      const gone = top - this.pos()[2]
+      await this.send(`SET_KINEMATIC_POSITION Z=${this.m!.trip}`, `G1 Z${RISE} F${Z_F}`, 'M400')
+      if (gone < 10) throw new Stop('Senzor se javio prerano. Skloni sve ispod glave, pa probaj ponovo')
+      await this.send(this.g(...mid(this.m!), 80), `SET_IDLE_TIMEOUT TIMEOUT=${Math.round(this.s.hold * 3600)}`, 'M400')
+      await this.read()
+      this.trust = true; this.msg = 'Home je gotov, olovka je ostala stegnuta'
+    })
+  }
+  cancelAside() { this.aside = false; this.emit() }
   /** Potvrda da je olovka gore i da pod glavom nema papira traži se na ekranu. */
   home(level: boolean) {
     return this.run('Home', async () => {
       await this.check(false)
       if (this.station()) { const p = padProblem({ ...this.s, paper: null }, this.m!); if (p) throw new Stop(p) }
       const area = level ? meshArea(this.s, this.m!) : null
-      this.trust = this.pen = this.atPad = false; this.job = null
+      this.trust = this.pen = this.atPad = this.aside = false; this.job = null
       await this.publish({ name: 'Home', dev: this.env.dev, t: this.now })
-      await this.send('M104 S0', 'M140 S0', 'G90', 'M220 S100', 'G28', 'BED_MESH_CLEAR', 'G1 Z20 F600', 'M400', `SET_IDLE_TIMEOUT TIMEOUT=${Math.round(this.s.hold * 3600)}`)
+      await this.send('M104 S0', 'M140 S0', 'G90', 'M220 S100', 'BED_MESH_CLEAR', ...this.rise(), 'G28', 'BED_MESH_CLEAR', 'G1 Z20 F600', 'M400', `SET_IDLE_TIMEOUT TIMEOUT=${Math.round(this.s.hold * 3600)}`)
       if (area) {
         this.msg = 'Merim sto'; this.emit()
         await this.send(`BED_MESH_CALIBRATE ${this.m!.eddy ? 'METHOD=rapid_scan ' : ''}PROFILE=ploter MESH_MIN=${area[0]},${area[1]} MESH_MAX=${area[2]},${area[3]}`)
@@ -247,7 +304,7 @@ export class Printer {
         this.s = { ...this.s, mesh: { min: [q.min_x, q.min_y], max: [q.max_x, q.max_y], points: z, when: new Date().toLocaleDateString('sr-Latn'), span: r2(span) } }
         await this.save()
       }
-      await this.send('G90', 'BED_MESH_CLEAR', 'G1 Z50 F600', this.g(160, 160, 80), 'M400')
+      await this.send('G90', 'BED_MESH_CLEAR', 'G1 Z50 F600', this.g(...mid(this.m!), 80), 'M400')
       await this.read()
       this.trust = true; this.msg = 'Home je gotov'
     })
@@ -259,14 +316,22 @@ export class Printer {
     return this.run('Pomeranje', async () => {
       await this.check(); this.atPad = false
       const L = this.m!.lim, [x, y] = at()
-      await this.send(...this.raise(), this.g(Math.min(Math.max(x, L[0]), L[2]), Math.min(Math.max(y, L[1]), L[3]), this.s.travel), 'M400')
+      await this.send(...this.head(), ...(this.pos()[2] < this.up() - .01 ? [this.zup(10)] : []), this.g(Math.min(Math.max(x, L[0]), L[2]), Math.min(Math.max(y, L[1]), L[3]), this.s.travel), 'M400')
+    })
+  }
+  /** Olovka gore ili dole, za traženje uglova. Nikad niže od sigurne visine iznad papira. */
+  height(d: 1 | -1) {
+    return this.run(d > 0 ? 'Podizanje' : 'Spuštanje', async () => {
+      await this.check(); this.atPad = false
+      const z = this.pos()[2], u = this.up(), to = d > 0 ? Math.min(this.m!.zmax - 5, Math.max(z + 10, u + 10)) : z > u + 20 ? u + 10 : Math.max(u, z - 5)
+      await this.send(...this.head(), `G1 Z${to.toFixed(2)} F${Z_F}`, 'M400')
     })
   }
   /** Glava na visinu dodira iznad sredine, da se olovka prvi put stegne. */
   toMiddle() {
     return this.run('Spuštanje', async () => {
       await this.check(); this.pen = this.atPad = false
-      await this.send(...this.raise(), this.g(160, 160, this.s.travel), `G1 Z${(this.up() - this.s.lift).toFixed(2)} F${Z_F}`, 'M400')
+      await this.send(...this.raise(), this.g(...mid(this.m!), this.s.travel), `G1 Z${(this.up() - this.s.lift).toFixed(2)} F${Z_F}`, 'M400')
     })
   }
   setPad() {
@@ -307,7 +372,7 @@ export class Printer {
     return this.run('Kvadratić', async () => {
       await this.check(); this.pen = false
       const { r, y } = this.row(), x = r[0] + 1.5
-      await this.send(...this.raise(), this.g(x, y, this.s.travel), this.g(x, y, 5, this.padTouch()), 'M400'); this.atPad = true
+      await this.send(...this.raise(), this.g(x, y, this.s.travel), this.zup(), this.g(x, y, 5, this.padTouch()), 'M400'); this.atPad = true
     })
   }
   penSet() { return this.run('Olovka', async () => { await this.check(); if (!this.atPad && !this.pen) throw new Stop('Prvo dovedi glavu na kvadratić'); this.pen = true; this.msg = 'Olovka je nameštena' }) }
@@ -342,8 +407,7 @@ export class Printer {
 
   // ---------------------------------------------------------------- crtanje
   plan(lines: Line[], lay: Layout, box?: Rect | null): Plan {
-    const s = this.s, size = PAPERS.find(p => p.id === s.paperId)!, W = size.w || 210, H = size.h || 297
-    const paper: Rect = s.paper ?? (s.land ? [0, 0, H, W] : [0, 0, W, H])
+    const s = this.s, paper: Rect = s.paper ?? [0, 0, ...paperSize(s)]
     const sq = this.station() ? null : squareRect(s, paper[2] - paper[0], paper[3] - paper[1])
     const start: Pt = sq ? [(sq[0] + sq[2]) / 2, (sq[1] + sq[3]) / 2] : s.pad ? [s.pad[0] - paper[0], s.pad[1] - paper[1]] : [paper[2] - paper[0], 0]
     return makePlan(lines, lay, { paper, margin: s.margin, hole: sq && [sq[0] - SQ_PAD, sq[1] - SQ_PAD, sq[2] + SQ_PAD, sq[3] + SQ_PAD], start, draw: s.draw, travel: s.travel, accel: s.accel, lift: s.lift, box })
@@ -400,7 +464,7 @@ export class Printer {
       if (Date.now() - beat > 3000) {
         beat = Date.now()
         await this.net().get(Q).then(q => { this.st = q.status; this.now = q.eventtime; this.sid = q.eventtime - q.status.toolhead.estimated_print_time; this.online = true; this.neterr = '' }).catch(() => {})
-        this.lastPoll = Date.now()
+        
         await this.publish({ name: 'Crtanje', dev: this.env.dev, t: this.now, run: j.run, i: j.i, n: j.ends.length }).catch(() => {})
       }
       this.emit()
@@ -409,7 +473,7 @@ export class Printer {
   }
   private finish(r: RunStatus) {
     const j = this.job!
-    this.want = null; this.pace = 100; this.lastPoll = Date.now()
+    this.want = null; this.pace = 100; 
     if (r.state === 'stopped') { this.job = null; this.keep(); this.msg = 'Crtanje je prekinuto'; return }
     j.state = r.state === 'done' ? 'done' : 'paused'
     this.msg = r.state === 'done' ? 'Gotovo! Crtež je završen' : 'Pauza. Olovka je podignuta'
@@ -472,12 +536,12 @@ export class Printer {
   }
   async freshPad() { this.guard(); this.s = { ...this.s, row: 0 }; await this.save() }
   async estop() {
-    this.trust = this.pen = false; this.want = 'stop'
+    this.trust = this.pen = this.aside = false; this.want = 'stop'
     void this.env.runner.want('stop')
     await this.net().post('/printer/emergency_stop', {}, 5000)
     this.job = null; this.keep(); this.err = 'Hitno zaustavljeno. Podigni olovku, pa klikni Restartuj'; this.emit()
     await this.publish(null, true).catch(() => {})
   }
-  async restart() { this.guard(); this.trust = this.pen = false; this.err = ''; await this.net().post('/printer/firmware_restart', {}, 30000).catch(() => {}); await this.publish(null, true).catch(() => {}); this.emit() }
+  async restart() { this.guard(); this.trust = this.pen = this.aside = false; this.err = ''; await this.net().post('/printer/firmware_restart', {}, 30000).catch(() => {}); await this.publish(null, true).catch(() => {}); this.emit() }
   clearErr() { this.err = ''; this.emit() }
 }

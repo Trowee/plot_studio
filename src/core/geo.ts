@@ -93,7 +93,8 @@ export function order(lines: Line[], start: Pt): Line[] {
 export interface Layout { rot: number; scale: number; x: number; y: number }
 export const LAYOUT: Layout = { rot: 0, scale: 1, x: 0, y: 0 }
 export interface PlanOpts { paper: Rect; margin: number; hole: Rect | null; start: Pt; draw: number; travel: number; accel: number; lift: number; box?: Rect | null }
-export interface Plan { map: { k: number; ox: number; oy: number; rot: number }; id: string; lines: Line[]; ink: number; sec: number; w: number; h: number; size: Pt; paper: Rect }
+export interface Map2 { k: number; ox: number; oy: number; rot: number }
+export interface Plan { map: Map2; id: string; lines: Line[]; ink: number; sec: number; w: number; h: number; size: Pt; paper: Rect }
 
 /** Trajanje: ubrzavanje, usporavanje u ćoškovima, prazan hod i podizanje olovke. */
 export function estimate(lines: Line[], o: Pick<PlanOpts, 'draw' | 'travel' | 'accel' | 'lift'>) {
@@ -113,6 +114,16 @@ export function estimate(lines: Line[], o: Pick<PlanOpts, 'draw' | 'travel' | 'a
   return Math.round(t)
 }
 
+const turned = (rot: number, x: number, y: number): Pt => rot === 90 ? [-y, -x] : rot === 180 ? [-x, y] : rot === 270 ? [y, x] : [x, -y]
+/** Kako okvir crteža (y nadole) staje na papir W x H sa marginom m. */
+export function mapping(box: Rect, lay: Layout, W: number, H: number, m: number): Map2 {
+  const rot = ((lay.rot % 360) + 360) % 360, a = turned(rot, box[0], box[1]), b = turned(rot, box[2], box[3]), w = Math.abs(a[0] - b[0]), h = Math.abs(a[1] - b[1])
+  const k = Math.min((W - 2 * m) / Math.max(w, 1e-6), (H - 2 * m) / Math.max(h, 1e-6)) * Math.max(.05, Math.min(3, lay.scale))
+  return { k, rot, ox: W / 2 + lay.x - k * (a[0] + b[0]) / 2, oy: H / 2 + lay.y - k * (a[1] + b[1]) / 2 }
+}
+/** Tačka crteža -> mm na papiru. */
+export const toMm = (m: Map2, p: Pt): Pt => { const q = turned(m.rot, p[0], p[1]); return [m.ox + m.k * q[0], m.oy + m.k * q[1]] }
+
 /** Linije u svojim jedinicama (y nadole) -> linije na papiru u mm (0,0 je donji levi ugao). */
 export function makePlan(lines: Line[], lay: Layout, o: PlanOpts): Plan {
   const W = o.paper[2] - o.paper[0], H = o.paper[3] - o.paper[1], m = o.margin
@@ -122,26 +133,20 @@ export function makePlan(lines: Line[], lay: Layout, o: PlanOpts): Plan {
   if (!clean.length) throw new Stop('Crtež nema nijednu liniju')
   if (n > 600000) throw new Stop('Crtež je prevelik. Smanji detalje')
   if (W - 2 * m < 10 || H - 2 * m < 10) throw new Stop('Margina je prevelika za ovaj papir')
-  const turn = ({ 0: (x, y) => [x, -y], 90: (x, y) => [-y, -x], 180: (x, y) => [-x, y], 270: (x, y) => [y, x] } as Record<number, (x: number, y: number) => Pt>)[((lay.rot % 360) + 360) % 360]
-  const pts = clean.map(l => l.map(p => turn(p[0], p[1])))
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
-  const frame = o.box ? [turn(o.box[0], o.box[1]), turn(o.box[2], o.box[3])] : null                    // stalan okvir: brisanje dela crteža ne menja veličinu ostatka
-  for (const l of frame ? [frame] : pts) for (const [x, y] of l) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y) }
-  const k = Math.min((W - 2 * m) / Math.max(x1 - x0, 1e-6), (H - 2 * m) / Math.max(y1 - y0, 1e-6)) * Math.max(.05, Math.min(3, lay.scale))
-  const ox = W / 2 + lay.x - k * (x0 + x1) / 2, oy = H / 2 + lay.y - k * (y0 + y1) / 2
+  const b = o.box ?? bbox(clean), map = mapping(b, lay, W, H, m), { k } = map, side = map.rot % 180 ? [b[3] - b[1], b[2] - b[0]] : [b[2] - b[0], b[3] - b[1]]        // stalan okvir: brisanje dela crteža ne menja veličinu ostatka
   const out: Line[] = []
-  for (const l of pts) for (const c of clipLine(l.map(p => [ox + k * p[0], oy + k * p[1]] as Pt), [m, m, W - m, H - m], o.hole)) {
+  for (const l of clean) for (const c of clipLine(l.map(p => toMm(map, p)), [m, m, W - m, H - m], o.hole)) {
     const r = rdp(c, .04)
     if (lineLen(r) >= .3) out.push(r)
   }
   if (!out.length) throw new Stop('Crtež je ceo van papira')
   if (out.length > 20000) throw new Stop(`Previše linija (${out.length}). Smanji detalje`)
   const fin = order(out, o.start).map(l => l.map(p => [Math.round(p[0] * 100) / 100, Math.round(p[1] * 100) / 100] as Pt))
-  return { map: { k, ox, oy, rot: ((lay.rot % 360) + 360) % 360 }, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), lines: fin, ink: Math.round(fin.reduce((s, l) => s + lineLen(l), 0)), sec: estimate(fin, o), w: W, h: H, size: [Math.round(k * (x1 - x0)), Math.round(k * (y1 - y0))], paper: [...o.paper] }
+  return { map, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), lines: fin, ink: Math.round(fin.reduce((s, l) => s + lineLen(l), 0)), sec: estimate(fin, o), w: W, h: H, size: [Math.round(k * side[0]), Math.round(k * side[1])], paper: [...o.paper] }
 }
 
 /** Tačka na papiru (mm) -> tačka u originalnom crtežu. */
-export function unmap(p: Plan, q: Pt): Pt {
+export function unmap(p: { map: Map2 }, q: Pt): Pt {
   const { k, ox, oy, rot } = p.map, u = (q[0] - ox) / k, v = (q[1] - oy) / k
   return rot === 90 ? [-v, -u] : rot === 180 ? [-u, v] : rot === 270 ? [v, u] : [u, -v]
 }

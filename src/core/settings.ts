@@ -33,3 +33,5 @@ export const SPEEDS: { id: SpeedId; name: string; hint: string; draw: number; tr
 export const PAPERS: { id: PaperId; name: string; w: number; h: number }[] = [
   { id: 'a5', name: 'A5', w: 148, h: 210 }, { id: 'a4', name: 'A4', w: 210, h: 297 }, { id: 'pismo', name: 'Letter', w: 216, h: 279 }, { id: 'svoj', name: 'Drugi (2 ugla)', w: 0, h: 0 },
 ]
+/** Širina i visina papira u mm. */
+export function paperSize(s: Settings): Pt { const p = PAPERS.find(x => x.id === s.paperId)!; return s.paper ? [s.paper[2] - s.paper[0], s.paper[3] - s.paper[1]] : p.w ? s.land ? [p.h, p.w] : [p.w, p.h] : s.land ? [297, 210] : [210, 297] }

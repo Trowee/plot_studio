@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from 'lucide-react'
+import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, ArrowUpFromLine, ChevronDown } from 'lucide-react'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -43,6 +43,11 @@ export function Pick<T extends string>({ value, items, onPick, cols = 2, label }
     </div>
   )
 }
+/** Ređe korišćena podešavanja, sklopljena dok ne zatrebaju. */
+export function More({ label, children }: { label: string; children: ReactNode }) {
+  const [on, set] = useState(false)
+  return <><Button variant="outline" aria-expanded={on} onClick={() => set(!on)}>{label}<ChevronDown className={cn('transition-transform', on && 'rotate-180')} /></Button>{on && <div className="grid gap-3">{children}</div>}</>
+}
 export function Ask({ open, title, text, yes, danger, onYes, onClose }: { open: boolean; title: string; text: ReactNode; yes: string; danger?: boolean; onYes: () => void; onClose: () => void }) {
   return (
     <AlertDialog open={open} onOpenChange={o => { if (!o) onClose() }}>
@@ -59,6 +64,7 @@ export function Jog() {
   const p = usePrinter(), [d, set] = useState(10), off = !!p.busy || !p.homed, go = (x: number, y: number) => act(() => printer.jog(x * d, y * d))
   const B = ({ x, y, at, name, children }: { x: number; y: number; at: string; name: string; children: ReactNode }) => <Button variant="outline" size="icon" className={cn('size-13', at)} disabled={off} aria-label={name} onClick={() => go(x, y)}>{children}</Button>
   return (
+    <div className="grid gap-3">
     <div className="flex items-center justify-center gap-6">
       <div className="grid grid-cols-3 gap-1.5">
         <B x={0} y={1} at="col-start-2" name="Nazad"><ArrowUp /></B><B x={-1} y={0} at="col-start-1 row-start-2" name="Levo"><ArrowLeft /></B>
@@ -66,6 +72,11 @@ export function Jog() {
         <B x={1} y={0} at="col-start-3 row-start-2" name="Desno"><ArrowRight /></B><B x={0} y={-1} at="col-start-2 row-start-3" name="Napred"><ArrowDown /></B>
       </div>
       <div role="radiogroup" aria-label="Korak" className="grid gap-1.5">{STEP.map(v => <Button key={v} role="radio" aria-checked={d === v} variant={d === v ? 'default' : 'outline'} className="tabular-nums" onClick={() => set(v)}>{v} mm</Button>)}</div>
+    </div>
+    <div className="grid grid-cols-2 gap-2">
+      <Button variant="outline" disabled={off} onClick={() => act(() => printer.height(1))}><ArrowUpFromLine />Podigni olovku</Button>
+      <Button variant="outline" disabled={off} onClick={() => act(() => printer.height(-1))}><ArrowDownToLine />Spusti</Button>
+    </div>
     </div>
   )
 }
