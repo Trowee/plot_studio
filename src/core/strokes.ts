@@ -1,7 +1,7 @@
 import type { Line, Pt } from './geo'
 
-/* Slova od jedne linije, crtana za olovku. Visina velikog slova je 10, osnova je 0, y ide nagore.
-   Zapis: širina | potez ; potez. Potez su tačke "x,y" i lukovi "@cx,cy,rx,ry,od,do" (stepeni). */
+/* Single-line letters, drawn for a pen. Capital height is 10, the baseline is 0, y goes up.
+   Format: width | stroke ; stroke. A stroke is points "x,y" and arcs "@cx,cy,rx,ry,from,to" (degrees). */
 const O = '@4.5,5,4.5,5,90,450', o = '@3,3.3,3,3.3,0,360', THREE = '7|@3.2,7.6,2.9,2.4,140,-90 @3.2,2.6,3.5,2.6,90,-140'
 const G: Record<string, string> = {
   A: '8|0,0 4,10 8,0;1.4,3.5 6.6,3.5', B: '7|0,0 0,10 4,10 @4,7.6,2.4,2.4,90,-90 0,5.2;4,5.2 @4,2.6,2.8,2.6,90,-90 0,0', C: '8|@4.5,5,4.5,5,50,310', D: '8|0,0 0,10 3,10 @3,5,5,5,90,-90 0,0',
@@ -34,14 +34,14 @@ const parse = (t: string): Line[] => t.split(';').map(s => s.split(' ').flatMap(
 }))
 export interface Glyph { w: number; l: Line[] }
 const cache = new Map<string, Glyph | null>()
-/** Slovo ili null ako ga nema. */
+/** The letter, or null if there is none. */
 export function glyph(ch: string): Glyph | null {
   if (cache.has(ch)) return cache.get(ch)!
   let r: Glyph | null = null; const put = (g: string) => { const [w, t] = g.split('|'); r = { w: +w, l: parse(t) } }, up = ch.toUpperCase()
   if (ch === ' ' || ch === '\u00a0') r = { w: 4, l: [] }
   else if (G[ch] ?? G[SAME[ch]]) put(G[ch] ?? G[SAME[ch]])
   else if (ch === 'đ') put(G.d + ';3,8.5 7.4,8.5'); else if (ch === 'Đ') put(G.D + ';-1.2,5.2 3.6,5.2')
-  else if (up !== ch && (G[up] ?? G[SAME[up]])) { const g = glyph(up)!; r = { w: g.w * .66, l: g.l.map(l => l.map(p => [p[0] * .66, p[1] * .66] as Pt)) } }        // malo ćirilično slovo je umanjeno veliko
+  else if (up !== ch && (G[up] ?? G[SAME[up]])) { const g = glyph(up)!; r = { w: g.w * .66, l: g.l.map(l => l.map(p => [p[0] * .66, p[1] * .66] as Pt)) } }        // a small Cyrillic letter is a reduced capital
   else {
     const [b, m] = ch.normalize('NFD'), g = MARK[m] ? glyph(b) : null
     if (g) r = { w: g.w, l: [...g.l, ...parse(MARK[m]).map(l => l.map(p => [p[0] + g.w / 2, p[1] + (b === b.toLowerCase() ? 8 : 11.3)] as Pt))] }
@@ -49,7 +49,7 @@ export function glyph(ch: string): Glyph | null {
   cache.set(ch, r); return r
 }
 export const canWrite = (t: string) => [...t.normalize('NFC')].every(c => c === '\n' || glyph(c))
-/** Red teksta od x=0 na osnovi y=0, y nadole. */
+/** A row of text from x=0 on the baseline y=0, y down. */
 export function writeLine(t: string, gap = 2): { w: number; l: Line[] } {
   let x = 0; const l: Line[] = []
   for (const c of t.normalize('NFC')) { const g = glyph(c); if (!g) continue; for (const s of g.l) l.push(s.map(p => [x + p[0], -p[1]] as Pt)); x += g.w + gap }

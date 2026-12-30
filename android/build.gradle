@@ -28,7 +28,7 @@ task clean(type: Delete) {
     delete rootProject.buildDir
 }
 
-// Koristi vec instalirane alate, da gradle nista ne skida u SDK.
+// Use the tools that are already installed, so gradle downloads nothing into the SDK.
 subprojects {
     afterEvaluate { p ->
         if (p.hasProperty('android')) { p.android.buildToolsVersion = '36.0.0' }

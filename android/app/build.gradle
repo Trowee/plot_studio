@@ -1,13 +1,13 @@
 apply plugin: 'com.android.application'
 
-// verzija dolazi iz oznake izdanja (vX.Y.Z), a potpis iz tajni servera ili lokalnog fajla kljuc/kljuc.properties
-def verzija = System.getenv('APP_VERSION') ?: new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version
-def deo = verzija.tokenize('.')*.toInteger()
-def kljuc = new Properties()
+// the version comes from the release tag (vX.Y.Z), the signature from server secrets or the local file kljuc/kljuc.properties
+def ver = System.getenv('APP_VERSION') ?: new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version
+def part = ver.tokenize('.')*.toInteger()
+def props = new Properties()
 def kf = rootProject.file('../kljuc/kljuc.properties')
-if (kf.exists()) kf.withInputStream { kljuc.load(it) }
-def tajna = { env, k -> System.getenv(env) ?: kljuc.getProperty(k) }
-def jks = tajna('KEYSTORE_FILE', 'file')
+if (kf.exists()) kf.withInputStream { props.load(it) }
+def secret = { env, k -> System.getenv(env) ?: props.getProperty(k) }
+def jks = secret('KEYSTORE_FILE', 'file')
 
 android {
     namespace = "com.nnstdios.plotstudio"
@@ -16,8 +16,8 @@ android {
         applicationId "com.nnstdios.plotstudio"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode deo[0] * 1000000 + deo[1] * 1000 + deo[2]
-        versionName verzija
+        versionCode part[0] * 1000000 + part[1] * 1000 + part[2]
+        versionName ver
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -26,12 +26,12 @@ android {
         }
     }
     if (jks) signingConfigs {
-        izdanje { storeFile rootProject.file(jks); storePassword tajna('KEYSTORE_PASSWORD', 'password'); keyAlias 'plotstudio'; keyPassword tajna('KEYSTORE_PASSWORD', 'password') }
+        upload { storeFile rootProject.file(jks); storePassword secret('KEYSTORE_PASSWORD', 'password'); keyAlias 'plotstudio'; keyPassword secret('KEYSTORE_PASSWORD', 'password') }
     }
     lint { checkReleaseBuilds false }
     buildTypes {
         release {
-            if (jks) signingConfig signingConfigs.izdanje
+            if (jks) signingConfig signingConfigs.upload
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

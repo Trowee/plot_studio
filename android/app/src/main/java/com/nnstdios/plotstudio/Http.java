@@ -8,7 +8,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
-/** Mali HTTP klijent, bez Androida, da može da se testira i na računaru. */
+/** A small HTTP client without Android, so it can also be tested on a computer. */
 final class Http {
     static final class Res {
         final int status; final String body;
@@ -17,7 +17,7 @@ final class Http {
 
     static Res call(String method, String url, String body, int ms) throws IOException {
         URL u = new URL(url);
-        if (!u.getProtocol().equals("http") && !u.getProtocol().equals("https")) throw new IOException("Adresa nije ispravna");
+        if (!u.getProtocol().equals("http") && !u.getProtocol().equals("https")) throw new IOException("The address is not valid");
         HttpURLConnection c = (HttpURLConnection) u.openConnection();
         try {
             c.setRequestMethod(method);
@@ -28,7 +28,7 @@ final class Http {
                 byte[] b = body.getBytes(StandardCharsets.UTF_8);
                 c.setDoOutput(true);
                 c.setRequestProperty("Content-Type", "application/json");
-                c.setFixedLengthStreamingMode(b.length); // bez ovoga sistem ume sam da ponovi POST, pa bi se potez nacrtao dvaput
+                c.setFixedLengthStreamingMode(b.length); // without this the system may repeat a POST on its own and draw a stroke twice
                 try (OutputStream o = c.getOutputStream()) { o.write(b); }
             }
             int s = c.getResponseCode();

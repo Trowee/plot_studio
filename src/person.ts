@@ -1,19 +1,20 @@
+import { t } from './core/i18n'
 import type { FaceMesh } from '@mediapipe/face_mesh'
 import type { SelfieSegmentation } from '@mediapipe/selfie_segmentation'
 import type { Pt } from './core/geo'
 import { box } from './core/raster'
 
 /**
- * Nađe osobu na slici i izbriše pozadinu. Model (Google MediaPipe) je deo aplikacije i radi na samom uređaju,
- * pa slika nikud ne odlazi i ne treba internet.
+ * Finds the person in the image and removes the background. The model (Google MediaPipe) is part of the app and runs on the device,
+ * so the image never leaves it and no internet is needed.
  */
-export interface Cut { bmp: ImageBitmap; box: [number, number, number, number]; face?: Pt[] }       // box je 0..1, deo slike gde je osoba
+export interface Cut { bmp: ImageBitmap; box: [number, number, number, number]; face?: Pt[] }       // box is 0..1, the part of the image where the person is
 let ai: Promise<(im: CanvasImageSource & { width: number; height: number }) => Promise<Float32Array>> | null = null
-const N = 512, dir = () => new URL('lik/', document.baseURI).href
-const script = (f: string) => new Promise<void>((ok, no) => { const s = document.createElement('script'); s.src = dir() + f; s.onload = () => ok(); s.onerror = () => no(Error('Nema modela')); document.head.append(s) })
+const N = 512, dir = () => new URL('person/', document.baseURI).href
+const script = (f: string) => new Promise<void>((ok, no) => { const s = document.createElement('script'); s.src = dir() + f; s.onload = () => ok(); s.onerror = () => no(Error(t('Model is missing'))); document.head.append(s) })
 type Pic = HTMLCanvasElement
 let mesh: Promise<(im: Pic) => Promise<Pt[] | null>> | null = null
-/** 478 tačaka lica, 0..1 na datoj slici, ili null kad lica nema. */
+/** 478 face points, 0..1 on the given image, or null when there is no face. */
 function loadFace() {
   return mesh ??= (async () => {
     await script('face_mesh.js')
@@ -34,13 +35,13 @@ function load() {
     x.onResults(r => got?.(r.segmentationMask))
     await x.initialize()
     const cv = document.createElement('canvas'), out = document.createElement('canvas'); cv.width = cv.height = out.width = out.height = N
-    return async (im: CanvasImageSource & { width: number; height: number }) => {                                                                  // maska N x N, 0..1
+    return async (im: CanvasImageSource & { width: number; height: number }) => {                                                                  // mask N x N, 0..1
       const c = cv.getContext('2d')!; c.fillStyle = '#fff'; c.fillRect(0, 0, N, N)
       const k = N / Math.max(im.width, im.height), w = im.width * k, h = im.height * k; c.drawImage(im, (N - w) / 2, (N - h) / 2, w, h)
       const o = out.getContext('2d', { willReadFrequently: true })!; let done = false
       got = m => { o.clearRect(0, 0, N, N); o.drawImage(m, 0, 0, N, N); done = true }
       x.reset(); await x.send({ image: cv }); got = null
-      if (!done) throw Error('Model nije odgovorio')
+      if (!done) throw Error(t('Model did not respond'))
       const d = o.getImageData(0, 0, N, N).data
       return Float32Array.from({ length: N * N }, (_, i) => d[i * 4 + 3] / 255)
     }
@@ -48,7 +49,7 @@ function load() {
 }
 
 type Box = [number, number, number, number]
-/** Najveća povezana celina, da se slučajne mrlje u pozadini ne računaju. Vraća masku i okvir. */
+/** The largest connected area, so random spots in the background do not count. Returns the mask and its box. */
 export function biggest(m: Float32Array, w: number, h: number): { m: Float32Array; box: Box; n: number } {
   const seen = new Uint8Array(w * h), keep: number[][] = []
   for (let s = 0; s < m.length; s++) {
@@ -60,10 +61,10 @@ export function biggest(m: Float32Array, w: number, h: number): { m: Float32Arra
   keep.sort((a, b) => b.length - a.length)
   const on = new Float32Array(w * h), b: Box = [w, h, 0, 0]
   for (const q of keep) { if (q.length < keep[0].length * .25) break; for (const p of q) { const x = p % w, y = (p / w) | 0; on[p] = 1; b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x + 1); b[3] = Math.max(b[3], y + 1) } }
-  const r = Math.ceil(w / 60), near = box(on, w, h, r)                                    // meke ivice (kosa) oko celine ostaju
+  const r = Math.ceil(w / 60), near = box(on, w, h, r)                                    // soft edges (hair) around the area stay
   return { m: m.map((v, i) => near[i] > 0 ? v : 0), box: b, n: keep[0]?.length ?? 0 }
 }
-/** Vodi grubu masku po ivicama slike (guided filter), da prati kosu i ramena. */
+/** Guides the rough mask along the edges of the image (guided filter), so it follows hair and shoulders. */
 export function guide(I: Float32Array, m: Float32Array, w: number, h: number, r: number, eps = .0015) {
   const f = (g: Float32Array) => box(g, w, h, r), mul = (a: Float32Array, b: Float32Array) => a.map((v, i) => v * b[i])
   const mi = f(I), mm = f(m), im = f(mul(I, m)), ii = f(mul(I, I)), a = im.map((v, i) => (v - mi[i] * mm[i]) / (ii[i] - mi[i] * mi[i] + eps)), b = mm.map((v, i) => v - a[i] * mi[i]), A = f(a), B = f(b)
@@ -71,11 +72,11 @@ export function guide(I: Float32Array, m: Float32Array, w: number, h: number, r:
 }
 
 export async function cutPerson(bmp: ImageBitmap): Promise<Cut> {
-  const run = await load().catch(() => { throw Error('Isecanje lika ne radi na ovom uređaju') })
+  const run = await load().catch(() => { throw Error(t('Background removal does not work on this device')) })
   const crop = async (x: number, y: number, w: number, h: number) => createImageBitmap(bmp, x, y, w, h)
-  // prvi prolaz nađe gde je osoba, drugi gleda samo nju, pa su ivice mnogo finije
+  // the first pass finds where the person is, the second looks only at them, so the edges are much finer
   const W = bmp.width, H = bmp.height, k = N / Math.max(W, H), ox = (N - W * k) / 2, oy = (N - H * k) / 2, a = biggest(await run(bmp), N, N)
-  if (a.n < N * N * .004) throw Error('Ne vidim osobu na slici. Probaj sliku gde je lice veće ili jasnije')
+  if (a.n < N * N * .004) throw Error(t('No person found. Try a photo where the face is bigger or clearer'))
   const px = (v: number, o: number, L: number) => Math.min(L, Math.max(0, (v - o) / k)), bw = (a.box[2] - a.box[0]) * .12, bh = (a.box[3] - a.box[1]) * .12
   const x0 = Math.floor(px(a.box[0] - bw, ox, W)), y0 = Math.floor(px(a.box[1] - bh, oy, H)), x1 = Math.ceil(px(a.box[2] + bw, ox, W)), y1 = Math.ceil(px(a.box[3] + bh, oy, H)), cw = x1 - x0, ch = y1 - y0
   const sub = await crop(x0, y0, cw, ch), raw = await run(sub), two = biggest(raw, N, N), ok = two.n > N * N * .02
@@ -88,7 +89,7 @@ export async function cutPerson(bmp: ImageBitmap): Promise<Cut> {
   }
   const soft = guide(I, m, w, h, Math.max(2, Math.round(Math.max(w, h) / 130)))
   for (let i = 0; i < soft.length; i++) im.data[i * 4 + 3] = 255 * Math.min(1, Math.max(0, (soft[i] - .3) / .4))
-  // lice se traži na isečenom delu sa okolinom, pre brisanja pozadine
+  // the face is searched on the crop with its surroundings, before the background is removed
   const face = await loadFace().then(f => f(g)).catch(() => null)
   c.putImageData(im, 0, 0); sub.close()
   const cv = document.createElement('canvas'), z = Math.min(1, Math.max(s, .5)); cv.width = Math.round(W * z); cv.height = Math.round(H * z)

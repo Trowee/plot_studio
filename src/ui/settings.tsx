@@ -7,9 +7,10 @@ import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
 import { Switch } from '@/components/ui/switch'
 import { baseUrl, makeNet } from '@/core/net'
+import { LANGS, day, getLang, t } from '@/core/i18n'
 import { DEFAULTS, type Settings } from '@/core/settings'
 import { VERSION, http, scan } from '@/platform'
-import { act, getHost, printer, setHost, usePrinter } from '@/store'
+import { act, getHost, printer, setHost, applyLang, usePrinter } from '@/store'
 import { Ask, Num, Pick } from './bits'
 
 export function Connection({ done }: { done?: () => void }) {
@@ -19,26 +20,26 @@ export function Connection({ done }: { done?: () => void }) {
     try {
       let a = host.trim(); baseUrl(a)
       try { await makeNet(a, http).get('/server/info', 5000) } catch (e) { if (/:\d+$/.test(a)) throw e; await makeNet(a + ':7125', http).get('/server/info', 5000).catch(() => { throw e }); a += ':7125' }
-      set(a); setHost(a); toast.success('Štampač je povezan'); done?.()
-    } catch (e) { setErr((e as Error).message) } finally { busy.current = false }
+      set(a); setHost(a); toast.success(t('Printer connected')); done?.()
+    } catch (e) { setErr(t((e as Error).message)) } finally { busy.current = false }
   }
   const find = async () => {
     setErr(''); setFound([]); setPct(0)
-    try { const l = await scan(getHost(), (d, a) => setPct(Math.round(100 * d / a))); setFound(l); if (l.length === 1) await use(l[0]); else if (!l.length) setErr('Nisam našao štampač. Proveri da je upaljen i na istoj mreži') } catch (e) { setErr((e as Error).message) } finally { setPct(null) }
+    try { const l = await scan(getHost(), (d, a) => setPct(Math.round(100 * d / a))); setFound(l); if (l.length === 1) await use(l[0]); else if (!l.length) setErr(t('No printer found. Check that it is on and on the same network')) } catch (e) { setErr(t((e as Error).message)) } finally { setPct(null) }
   }
-  const lock = p.busy === 'Crtanje'
+  const lock = p.busy === 'Plotting'
   return (
     <form className="grid gap-3" onSubmit={e => { e.preventDefault(); void use(h) }}>
-      <label className="grid gap-1.5 text-sm font-medium">Adresa štampača<Input value={h} disabled={lock} onChange={e => set(e.target.value)} placeholder="192.168.1.50" autoCapitalize="off" autoCorrect="off" spellCheck={false} inputMode="url" className="text-base" /></label>
-      <div className="grid grid-cols-2 gap-2"><Button type="submit" disabled={!h.trim() || lock}><Wifi />Poveži</Button><Button type="button" variant="outline" disabled={pct !== null || lock} onClick={() => void find()}><Search />{pct === null ? 'Nađi sam' : `Tražim ${pct} %`}</Button></div>
-      {pct !== null && <Progress value={pct} aria-label="Pretraga mreže" />}
-      {found.length > 1 && <div className="grid gap-2"><p className="text-sm">Našao sam više štampača. Izaberi:</p>{found.map(f => <Button key={f} type="button" variant="outline" onClick={() => void use(f)}>{f}</Button>)}</div>}
+      <label className="grid gap-1.5 text-sm font-medium">{t('Printer address')}<Input value={h} disabled={lock} onChange={e => set(e.target.value)} placeholder="192.168.1.50" autoCapitalize="off" autoCorrect="off" spellCheck={false} inputMode="url" className="text-base" /></label>
+      <div className="grid grid-cols-2 gap-2"><Button type="submit" disabled={!h.trim() || lock}><Wifi />{t('Connect')}</Button><Button type="button" variant="outline" disabled={pct !== null || lock} onClick={() => void find()}><Search />{pct === null ? t('Find it for me') : t('Searching {0}%', pct)}</Button></div>
+      {pct !== null && <Progress value={pct} aria-label={t('Searching the network')} />}
+      {found.length > 1 && <div className="grid gap-2"><p className="text-sm">{t('Several printers found. Choose one:')}</p>{found.map(f => <Button key={f} type="button" variant="outline" onClick={() => void use(f)}>{f}</Button>)}</div>}
       {err && <p role="alert" className="text-sm text-destructive">{err}</p>}
     </form>
   )
 }
 export function ConnectBox({ open, close }: { open: boolean; close: () => void }) {
-  return <Dialog open={open} onOpenChange={v => { if (!v) close() }}><DialogContent><DialogHeader><DialogTitle>Poveži štampač</DialogTitle><DialogDescription>Štampač i ovaj uređaj moraju biti na istoj mreži.</DialogDescription></DialogHeader><Connection done={close} /></DialogContent></Dialog>
+  return <Dialog open={open} onOpenChange={v => { if (!v) close() }}><DialogContent><DialogHeader><DialogTitle>{t('Connect printer')}</DialogTitle><DialogDescription>{t('The printer and this device must be on the same network.')}</DialogDescription></DialogHeader><Connection done={close} /></DialogContent></Dialog>
 }
 
 export type Theme = 'system' | 'light' | 'dark'
@@ -49,34 +50,35 @@ export function SettingsBox({ open, close, theme, setTheme, update }: { open: bo
   const Row = ({ k, label, hint }: { k: 'prime' | 'level'; label: string; hint: string }) => <label className="flex min-h-11 items-center justify-between gap-3 text-sm font-medium"><span>{label}<span className="block text-xs font-normal text-muted-foreground">{hint}</span></span><Switch checked={s[k]} onCheckedChange={v => set({ [k]: v })} /></label>
   return (
     <Dialog open={open} onOpenChange={v => { if (!v) close() }}><DialogContent initialFocus={false} className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
-      <DialogHeader><DialogTitle>Podešavanja</DialogTitle></DialogHeader>
+      <DialogHeader><DialogTitle>{t('Settings')}</DialogTitle></DialogHeader>
       <Connection />
       <fieldset disabled={lock} className="grid gap-4">
-        <H>Pena i olovka</H>
-        <Pick label="Gde se namešta olovka" value={s.padMode} items={[{ id: 'station', name: 'Pena u uglu', hint: 'Stalno zalepljena na stolu' }, { id: 'paper', name: 'Ugao papira', hint: 'Kvadratić na samom papiru' }]} onPick={padMode => set({ padMode })} />
-        {s.padMode === 'station' ? <Num label="Debljina pene u uglu" unit="mm" step={.5} value={s.padFoam} onSave={padFoam => set({ padFoam })} /> : <>
-          <Pick label="Ugao kvadratića" value={s.corner} items={[{ id: 'gl', name: 'Gore levo' }, { id: 'gd', name: 'Gore desno' }, { id: 'dl', name: 'Dole levo' }, { id: 'dd', name: 'Dole desno' }]} onPick={corner => set({ corner })} /><Num label="Veličina kvadratića" unit="mm" value={s.square} onSave={square => set({ square })} /></>}
-        <Num label="Pena ispod papira" hint="0 ako je papir direktno na stolu" unit="mm" step={.5} value={s.foam} onSave={foam => set({ foam })} />
-        <Row k="prime" label="Crtica pre crtanja" hint="Skine kap sa hemijske i razmaže je" />
-        {s.padMode === 'station' && s.row > 0 && <Button variant="outline" onClick={() => act(() => printer.freshPad())}>Stavio sam čistu penu</Button>}
-        <H>Crtanje</H>
-        <Num label="Margina papira" unit="mm" value={s.margin} onSave={margin => set({ margin })} />
-        <Num label="Brzina crtanja" unit="mm/s" value={s.draw} onSave={draw => set({ draw })} />
-        <Num label="Brzina bez crtanja" unit="mm/s" value={s.travel} onSave={travel => set({ travel })} />
-        <Num label="Ubrzanje" unit="mm/s²" step={100} value={s.accel} onSave={accel => set({ accel })} />
-        <Num label="Podizanje olovke" unit="mm" value={s.lift} onSave={lift => set({ lift })} />
-        <H>Štampač</H>
-        <Row k="level" label="Prati neravnine stola" hint={s.mesh ? `Izmereno ${s.mesh.when}` : 'Izmeri sto uz Home'} />
-        <Num label="Olovka desno od dizne" unit="mm" value={s.dx} onSave={dx => set({ dx })} />
-        <Num label="Olovka iza dizne" unit="mm" value={s.dy} onSave={dy => set({ dy })} />
-        <Num label="Drži Home upaljen" unit="h" value={s.hold} onSave={hold => set({ hold })} />
-        <Button variant="outline" onClick={() => act(() => printer.park())} disabled={!p.homed}>Skloni glavu u stranu</Button>
-        <Button variant="outline" onClick={() => setAsk(true)}>Vrati početna podešavanja</Button>
+        <H>{t('Foam and pen')}</H>
+        <Pick label={t('Where the pen is set')} value={s.padMode} items={[{ id: 'station', name: t('Corner foam'), hint: t('Always stuck to the bed') }, { id: 'paper', name: t('Paper corner'), hint: t('A square on the paper itself') }]} onPick={padMode => set({ padMode })} />
+        {s.padMode === 'station' ? <Num label={t('Corner foam thickness')} unit="mm" step={.5} value={s.padFoam} onSave={padFoam => set({ padFoam })} /> : <>
+          <Pick label={t('Pen square corner')} value={s.corner} items={[{ id: 'tl', name: t('Top left') }, { id: 'tr', name: t('Top right') }, { id: 'bl', name: t('Bottom left') }, { id: 'br', name: t('Bottom right') }]} onPick={corner => set({ corner })} /><Num label={t('Pen square size')} unit="mm" value={s.square} onSave={square => set({ square })} /></>}
+        <Num label={t('Foam under the paper')} hint={t('0 if the paper lies directly on the bed')} unit="mm" step={.5} value={s.foam} onSave={foam => set({ foam })} />
+        <Row k="prime" label={t('Prime line before drawing')} hint={t('Wipes the blob off a ballpoint and gets it flowing')} />
+        {s.padMode === 'station' && s.row > 0 && <Button variant="outline" onClick={() => act(() => printer.freshPad())}>{t('I put on fresh foam')}</Button>}
+        <H>{t('Plotting')}</H>
+        <Num label={t('Paper margin')} unit="mm" value={s.margin} onSave={margin => set({ margin })} />
+        <Num label={t('Drawing speed')} unit="mm/s" value={s.draw} onSave={draw => set({ draw })} />
+        <Num label={t('Travel speed')} unit="mm/s" value={s.travel} onSave={travel => set({ travel })} />
+        <Num label={t('Acceleration')} unit="mm/s²" step={100} value={s.accel} onSave={accel => set({ accel })} />
+        <Num label={t('Pen lift')} unit="mm" value={s.lift} onSave={lift => set({ lift })} />
+        <H>{t('Printer')}</H>
+        <Row k="level" label={t('Follow bed unevenness')} hint={s.mesh ? t('Measured {0}', day(s.mesh.when)) : t('Measure the bed while homing')} />
+        <Num label={t('Pen right of the nozzle')} unit="mm" value={s.dx} onSave={dx => set({ dx })} />
+        <Num label={t('Pen behind the nozzle')} unit="mm" value={s.dy} onSave={dy => set({ dy })} />
+        <Num label={t('Keep motors on')} unit="h" value={s.hold} onSave={hold => set({ hold })} />
+        <Button variant="outline" onClick={() => act(() => printer.park())} disabled={!p.homed}>{t('Park the head')}</Button>
+        <Button variant="outline" onClick={() => setAsk(true)}>{t('Restore default settings')}</Button>
       </fieldset>
-      <H>Aplikacija</H>
-      <Pick label="Izgled" cols={3} value={theme} items={[{ id: 'system', name: 'Kao uređaj' }, { id: 'light', name: 'Svetlo' }, { id: 'dark', name: 'Tamno' }]} onPick={setTheme} />
-      <div className="flex flex-wrap items-center justify-between gap-3"><span className="text-sm text-muted-foreground">Verzija {VERSION}</span>{update}</div>
-      <Ask open={ask} title="Vratiti početna podešavanja?" text="Brišu se i zapamćeno mesto pene, papir i merenje stola. Sačuvani crteži ostaju." yes="Vrati" danger onClose={() => setAsk(false)} onYes={() => set({ ...DEFAULTS })} />
+      <H>{t('App')}</H>
+      <Pick label={t('Language')} value={getLang()} items={LANGS} onPick={l => { localStorage.setItem('lang', l); applyLang(l) }} />
+      <Pick label={t('Theme')} cols={3} value={theme} items={[{ id: 'system', name: t('Same as device') }, { id: 'light', name: t('Light') }, { id: 'dark', name: t('Dark') }]} onPick={setTheme} />
+      <div className="flex flex-wrap items-center justify-between gap-3"><span className="text-sm text-muted-foreground">{t('Version {0}', VERSION)}</span>{update}</div>
+      <Ask open={ask} title={t('Restore default settings?')} text={t('The saved foam position, paper and bed measurement are cleared too. Saved drawings stay.')} yes={t('Restore')} danger onClose={() => setAsk(false)} onYes={() => set({ ...DEFAULTS })} />
     </DialogContent></Dialog>
   )
 }

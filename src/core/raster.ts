@@ -1,19 +1,19 @@
 import type { Line, Pt } from './geo'
 
-/** mask je isečen lik 0..1, a face 478 tačaka lica u pikselima; postoje samo kad je lik isečen. */
-export interface Gray { w: number; h: number; d: Float32Array; mask?: Float32Array; face?: Pt[] }           // 0 crno, 255 belo
-export type Frame = 'bez' | 'linija' | 'dupla' | 'krug'
+/** mask is the cut-out person 0..1 and face the 478 face points in pixels; they exist only when the person is cut out. */
+export interface Gray { w: number; h: number; d: Float32Array; mask?: Float32Array; face?: Pt[] }           // 0 black, 255 white
+export type Frame = 'none' | 'single' | 'double' | 'oval'
 export interface ArtOpts {
   detail: number; dark: number; clean: number; fade: number; invert: boolean
   light: number; contrast: number; soft: number; size: number; angle: number; edge: number; wob: number; frame: Frame; seed: number; word: string
 }
-export const PRESET: ArtOpts = { detail: 55, dark: 50, clean: 35, fade: 0, invert: false, light: 50, contrast: 50, soft: 0, size: 50, angle: 0, edge: 0, wob: 0, frame: 'bez', seed: 1, word: '' }
-/** Klizač 0..100 u množilac 0,5..2 */
+export const PRESET: ArtOpts = { detail: 55, dark: 50, clean: 35, fade: 0, invert: false, light: 50, contrast: 50, soft: 0, size: 50, angle: 0, edge: 0, wob: 0, frame: 'none', seed: 1, word: '' }
+/** Slider 0..100 to a factor of 0.5..2 */
 export const times = (v: number) => 2 ** ((v - 50) / 50)
 export const rad = (deg: number) => deg * Math.PI / 180
 export function rng(seed: number) { let s = (seed * 7919 + 12345) % 2147483646 + 1; return () => (s = s * 48271 % 2147483647) / 2147483647 }
 
-// ---------------------------------------------------------------- slika
+// ---------------------------------------------------------------- image
 export function box(g: Float32Array, w: number, h: number, r: number) {
   r = Math.round(r)
   if (r < 1) return g
@@ -34,7 +34,7 @@ export function box(g: Float32Array, w: number, h: number, r: number) {
 }
 export const blur = (g: Float32Array, w: number, h: number, sig: number) => { if (sig < .3) return g; const r = Math.max(1, Math.round(sig * .9)); return box(box(g, w, h, r), w, h, r) }
 
-/** Tamnoća 0..1: razvučen kontrast, izvučene lokalne razlike, po želji izbledele ivice. */
+/** Darkness 0..1: stretched contrast, stronger local differences, optionally faded edges. */
 export function darkness(im: Gray, o: ArtOpts, local = .55) {
   const { w, h } = im, n = w * h, d = new Float32Array(n), sm = Float32Array.from({ length: Math.ceil(n / 5) }, (_, i) => im.d[i * 5]).sort()
   const lo = sm[Math.floor(sm.length * .015)], hi = sm[Math.floor(sm.length * .97)], k = 1 / Math.max(20, hi - lo)
@@ -43,7 +43,7 @@ export function darkness(im: Gray, o: ArtOpts, local = .55) {
   for (let i = 0; i < n; i++) d[i] = Math.min(1, Math.max(0, d[i] + (d[i] - wide[i]) * local)) ** gam
   return fade(d, w, h, o.fade)
 }
-/** Tonovi za stilove koji slikaju senkom: lice ostaje čitljivo i pored tamne odeće. */
+/** Tones for styles that paint with shading: the face stays readable next to dark clothes. */
 export function tones(im: Gray, o: ArtOpts) { const d = darkness(im, { ...o, fade: 0 }, 1); for (let i = 0; i < d.length; i++) d[i] = Math.max(0, d[i] - .06) * 1.06 * (1 - .22 * d[i]); return fade(d, im.w, im.h, o.fade) }
 export function fade(d: Float32Array, w: number, h: number, f: number) {
   if (f <= 0) return d
@@ -52,7 +52,7 @@ export function fade(d: Float32Array, w: number, h: number, f: number) {
   return d
 }
 
-// ---------------------------------------------------------------- iz crno-belog u linije
+// ---------------------------------------------------------------- from black and white to lines
 export function thin(m: Uint8Array, w: number, h: number) {
   let on: number[] = []
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x; if (!x || !y || x === w - 1 || y === h - 1) m[i] = 0; else if (m[i]) on.push(i) }
@@ -73,7 +73,7 @@ export function thin(m: Uint8Array, w: number, h: number) {
   return on
 }
 export interface Seg { p: number[]; dead?: boolean }
-/** Skelet -> linije. Na raskrsnicama spaja delove koji idu pravo, pa potez ostaje ceo. */
+/** Skeleton -> lines. At crossings it joins the parts that go straight on, so a stroke stays whole. */
 export function trace(m: Uint8Array, w: number, h: number, minLen: number, smooth = 3): Line[] {
   const on = thin(m, w, h)
   const nb = (i: number) => {
@@ -120,7 +120,7 @@ export function soften(p: Line, n: number): Line {
   return p
 }
 
-/** Pravac duž ivica u svakoj tački (tenzor strukture); coh 0..1 kaže koliko je jasan. */
+/** Direction along the edges at each point (structure tensor); coh 0..1 tells how clear it is. */
 export function tangent(g: Float32Array, w: number, h: number, sig: number) {
   const n = w * h, s = blur(g, w, h, 1), xx = new Float32Array(n), xy = new Float32Array(n), yy = new Float32Array(n)
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
@@ -128,10 +128,10 @@ export function tangent(g: Float32Array, w: number, h: number, sig: number) {
     xx[i] = gx * gx; xy[i] = gx * gy; yy[i] = gy * gy
   }
   const a = blur(xx, w, h, sig), b = blur(xy, w, h, sig), c = blur(yy, w, h, sig), tx = new Float32Array(n), ty = new Float32Array(n), coh = new Float32Array(n)
-  for (let i = 0; i < n; i++) { const t = .5 * Math.atan2(2 * b[i], a[i] - c[i]); tx[i] = -Math.sin(t); ty[i] = Math.cos(t); coh[i] = Math.hypot(a[i] - c[i], 2 * b[i]) / (a[i] + c[i] + 1e-4) }        // duž ivice
+  for (let i = 0; i < n; i++) { const t = .5 * Math.atan2(2 * b[i], a[i] - c[i]); tx[i] = -Math.sin(t); ty[i] = Math.cos(t); coh[i] = Math.hypot(a[i] - c[i], 2 * b[i]) / (a[i] + c[i] + 1e-4) }        // along the edge
   return { tx, ty, coh }
 }
-/** Koherentne linije (Kang): razlika Gausa preko ivice, pa sabiranje duž nje. Daje duge, mirne poteze. */
+/** Coherent lines (Kang): difference of Gaussians across the edge, then a sum along it. Gives long, calm strokes. */
 export function flowLines(g: Float32Array, w: number, h: number, sig: number) {
   const n = w * h, { tx, ty } = tangent(g, w, h, 3.2)
   const at = (q: Float32Array, x: number, y: number) => {
@@ -157,16 +157,16 @@ export function flowLines(g: Float32Array, w: number, h: number, sig: number) {
     }
     out[i] = v / m
   }
-  return out                                                                                                    // pozitivno = tamna linija (g je tamnoća)
+  return out                                                                                                    // positive = dark line (g is darkness)
 }
-/** Prag sa histerezisom: slabija linija ostaje samo ako se nastavlja na jaku. */
+/** Threshold with hysteresis: a weaker line stays only if it continues a strong one. */
 export function hyster(v: Float32Array, w: number, h: number, hi: number, lo: number) {
   const m = new Uint8Array(w * h), st: number[] = []
   for (let i = 0; i < v.length; i++) if (v[i] > hi) { m[i] = 1; st.push(i) }
   while (st.length) { const i = st.pop()!, x = i % w; if (!x || x === w - 1) continue; for (const j of [i - w - 1, i - w, i - w + 1, i - 1, i + 1, i + w - 1, i + w, i + w + 1]) if (j >= 0 && j < v.length && !m[j] && v[j] > lo) { m[j] = 1; st.push(j) } }
   return m
 }
-/** Paralelne linije pod uglom, samo tamo gde je tamnije od praga. Blago talasaju da ne deluju mašinski. */
+/** Parallel lines at an angle, only where it is darker than the threshold. They wave slightly so they do not look mechanical. */
 export function hatch(d: Float32Array, w: number, h: number, ang: number, gap: number, th: number, off = 0): Line[] {
   const out: Line[] = [], c = Math.cos(ang), s = Math.sin(ang), R = Math.hypot(w, h) / 2, cx = w / 2, cy = h / 2
   let n = 0
@@ -182,7 +182,7 @@ export function hatch(d: Float32Array, w: number, h: number, ang: number, gap: n
   }
   return out
 }
-/** Linije istog nivoa (marching squares), spojene u duge krive. */
+/** Lines of equal level (marching squares), joined into long curves. */
 export function iso(d: Float32Array, w: number, h: number, lv: number, minLen: number, smooth: number): Line[] {
   const next = new Map<number, number[]>(), pt = new Map<number, Pt>(), H = (x: number, y: number) => 2 * (y * w + x), V = (x: number, y: number) => 2 * (y * w + x) + 1
   const link = (a: number, b: number) => { next.has(a) ? next.get(a)!.push(b) : next.set(a, [b]); next.has(b) ? next.get(b)!.push(a) : next.set(b, [a]) }
@@ -204,7 +204,7 @@ export function iso(d: Float32Array, w: number, h: number, lv: number, minLen: n
     if (next.get(p.length > 2 ? s : -1)?.length === 2 && p.length > 3) p.push(p[0])
     let L = 0; for (let i = 1; i < p.length; i++) L += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1])
     if (L < minLen) continue
-    // izbaci deo koji ide samo ivicom slike
+    // drop the part that only follows the edge of the image
     let run: Line = []; const edge = (q: Pt) => q[0] < 1.2 || q[1] < 1.2 || q[0] > w - 2.2 || q[1] > h - 2.2
     for (const q of soften(p, smooth)) if (edge(q)) { if (run.length > 3) out.push(run); run = [] } else run.push(q)
     if (run.length > 3) out.push(run)
@@ -213,9 +213,9 @@ export function iso(d: Float32Array, w: number, h: number, lv: number, minLen: n
 }
 
 export interface Dots { X: Float32Array; Y: Float32Array; N: number; C: number; f: number; w: number; h: number; gw: number; gh: number; bucket: () => number[][] }
-/** N tačaka gušćih tamo gde je tamnije; koordinate su u umanjenoj slici, f ih vraća u pravu. */
+/** N points, denser where it is darker; coordinates are in the reduced image, f maps them back. */
 export function stipple(im: Gray, src: Float32Array, N: number, pow: number, seed: number): Dots | null {
-  // tačke raspoređene po tamnoći (Lojd)
+  // points spread by darkness (Lloyd)
   const f = Math.max(1, Math.max(im.w, im.h) / 420), w = Math.floor(im.w / f), h = Math.floor(im.h / f), d = new Float32Array(w * h)
   const sm = blur(src, im.w, im.h, f * .5); let tot = 0
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = sm[Math.min(im.h - 1, Math.round(y * f)) * im.w + Math.min(im.w - 1, Math.round(x * f))]; tot += d[y * w + x] = v < .06 ? 0 : v ** pow }
@@ -240,7 +240,7 @@ export function stipple(im: Gray, src: Float32Array, N: number, pow: number, see
   }
   return { X, Y, N, C, f, w, h, gw, gh, bucket }
 }
-/** Zaobljenje uglova (Čajkin). */
+/** Corner rounding (Chaikin). */
 export function round(p: Line): Line {
   for (let k = 0; k < 2; k++) { const q: Line = [p[0]]; for (let i = 0; i < p.length - 1; i++) { const a = p[i], b = p[i + 1]; q.push([a[0] * .75 + b[0] * .25, a[1] * .75 + b[1] * .25], [a[0] * .25 + b[0] * .75, a[1] * .25 + b[1] * .75]) } q.push(p[p.length - 1]); p = q }
   return p

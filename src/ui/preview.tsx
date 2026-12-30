@@ -1,3 +1,4 @@
+import { t } from '@/core/i18n'
 import { useEffect, useRef, useState } from 'react'
 import { bbox, type Layout, type Line, type Pt, type Rect } from '@/core/geo'
 import { cn } from '@/lib/utils'
@@ -52,7 +53,7 @@ export function Preview({ planned, lay, W, H, margin, square, done, mode, brush,
   }
   return (
     <div ref={box} className="relative size-full overflow-hidden">
-      <canvas ref={cv} aria-label="Izgled na papiru" role="img" className={cn('absolute inset-0 size-full', mode === 'move' && planned && 'cursor-grab touch-none active:cursor-grabbing', mode === 'rub' && 'cursor-crosshair touch-none')}
+      <canvas ref={cv} aria-label={t('Preview on paper')} role="img" className={cn('absolute inset-0 size-full', mode === 'move' && planned && 'cursor-grab touch-none active:cursor-grabbing', mode === 'rub' && 'cursor-crosshair touch-none')}
         onPointerDown={e => { if (mode === 'view' || !planned) return; e.currentTarget.setPointerCapture(e.pointerId); const p = at(e); ptr.current.set(e.pointerId, p); if (mode === 'rub') { rubs.current.push(p); onRub(p, brush, true); redraw(v => v + 1) } }}
         onPointerMove={move} onPointerUp={e => ptr.current.delete(e.pointerId)} onPointerCancel={e => ptr.current.delete(e.pointerId)} onPointerLeave={() => setHover(null)} />
     </div>

@@ -1,12 +1,12 @@
-# Pravi Windows instaler i Android APK samo za izdanje, to jest za oznaku vX.Y.Z.
-# Oznaku pravi `npm run release` ili dugme "New release" na sajtu. Običan push ne pokreće ništa.
-# Izdanje je skriveno (draft) dok oba fajla nisu na njemu.
-name: Izdanje
+# Builds the Windows installer and the Android APK only for a release, that is for a vX.Y.Z tag.
+# The tag comes from `npm run release` or the "New release" button on the site. A plain push starts nothing.
+# The release stays hidden (draft) until both files are on it.
+name: Release
 on:
   push:
     tags: ['v*.*.*']
 concurrency:
-  group: izdanje-${{ github.ref_name }}
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 defaults:
   run:
@@ -18,7 +18,7 @@ env:
   TOKEN: ${{ github.token }}
 
 jobs:
-  priprema:
+  prepare:
     runs-on: alpine
     container:
       image: alpine:3
@@ -32,9 +32,9 @@ jobs:
       - id: v
         run: |
           set -eu
-          echo "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::Oznaka mora biti oblika v1.2.3"; exit 1; }
+          echo "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::The tag must look like v1.2.3"; exit 1; }
           if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
-            echo "::error::Nema APK-a bez potpisa: unesi tajne KEYSTORE_BASE64 i KEYSTORE_PASSWORD (Settings > Actions > Secrets), pa pritisni Re-run"; exit 1
+            echo "::error::No APK without a signature: add the secrets KEYSTORE_BASE64 and KEYSTORE_PASSWORD (Settings > Actions > Secrets), then press Re-run"; exit 1
           fi
           apk add --no-cache -q git curl jq
           req() { m=$1; u=$2; shift 2; curl -fsS -X "$m" -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' "$@" "$API/releases$u"; }
@@ -43,47 +43,47 @@ jobs:
           if [ -n "$ID" ]; then
             req PATCH "/$ID" -d '{"draft":true}' > /dev/null
           else
-            git clone -q --bare "$REPO" kod
-            OLD=$(git -C kod describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
-            git -C kod log --pretty='- %s' "${OLD:+$OLD..}$TAG" | grep -vE '^- (Plot Studio )?v?[0-9]+\.[0-9]+\.[0-9]+$' > opis || true
-            jq -n --arg t "$TAG" --rawfile b opis '{tag_name:$t,name:("Plot Studio " + $t[1:]),body:$b,draft:true}' > r.json
+            git clone -q --bare "$REPO" code
+            OLD=$(git -C code describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
+            git -C code log --pretty='- %s' "${OLD:+$OLD..}$TAG" | grep -vE '^- (Plot Studio )?v?[0-9]+\.[0-9]+\.[0-9]+$' > notes || true
+            jq -n --arg t "$TAG" --rawfile b notes '{tag_name:$t,name:("Plot Studio " + $t[1:]),body:$b,draft:true}' > r.json
             ID=$(req POST '' -d @r.json | jq -r .id)
           fi
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"; echo "id=$ID" >> "$GITHUB_OUTPUT"
 
   windows:
-    needs: priprema
+    needs: prepare
     runs-on: alpine
     container:
       image: electronuserland/builder:22-wine
     env:
-      APP_VERSION: ${{ needs.priprema.outputs.version }}
-      ID: ${{ needs.priprema.outputs.id }}
+      APP_VERSION: ${{ needs.prepare.outputs.version }}
+      ID: ${{ needs.prepare.outputs.id }}
     steps:
-      - name: Kod i paketi
+      - name: Code and packages
         run: |
           set -eu
           git clone -q --depth 1 --branch "$TAG" "$REPO" /b && cd /b
           npm ci --no-audit --no-fund
-      - name: Provere
+      - name: Checks
         run: cd /b && npm run build && npx vitest run
-      - name: Instaler
+      - name: Installer
         run: cd /b && npx electron-builder --win --publish never -c.extraMetadata.version="$APP_VERSION"
-      - name: Slanje
-        run: cd /b && node scripts/posalji.mjs "release/PlotStudio-Setup-$APP_VERSION.exe" "release/PlotStudio-Setup-$APP_VERSION.exe.blockmap" release/latest.yml
+      - name: Upload
+        run: cd /b && node scripts/upload.mjs "release/PlotStudio-Setup-$APP_VERSION.exe" "release/PlotStudio-Setup-$APP_VERSION.exe.blockmap" release/latest.yml
 
   android:
-    needs: priprema
+    needs: prepare
     runs-on: alpine
     container:
       image: ghcr.io/cirruslabs/android-sdk:36
     env:
-      APP_VERSION: ${{ needs.priprema.outputs.version }}
-      ID: ${{ needs.priprema.outputs.id }}
-      # otisak javnog sertifikata; APK sa drugim ključem telefoni ne bi prihvatili kao ažuriranje
-      OTISAK: bf7e0c9ef678256cdf05beefe1c594aaf059348913290851e19d66134ec27076
+      APP_VERSION: ${{ needs.prepare.outputs.version }}
+      ID: ${{ needs.prepare.outputs.id }}
+      # fingerprint of the public certificate; phones would not accept an APK with another key as an update
+      FINGERPRINT: bf7e0c9ef678256cdf05beefe1c594aaf059348913290851e19d66134ec27076
     steps:
-      - name: Kod i paketi
+      - name: Code and packages
         run: |
           set -eu
           cd /tmp && curl -fsSL https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt -o sums
@@ -99,60 +99,60 @@ jobs:
         run: |
           set -eu
           umask 077
-          trap 'rm -f /tmp/kljuc.jks' EXIT
-          printf %s "$KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > /tmp/kljuc.jks || { echo "::error::KEYSTORE_BASE64 nije ispravan base64"; exit 1; }
-          KEYSTORE_PASSWORD=$(printf %s "$KEYSTORE_PASSWORD" | tr -d ' \r\n'); export KEYSTORE_PASSWORD KEYSTORE_FILE=/tmp/kljuc.jks
-          keytool -list -keystore /tmp/kljuc.jks -storepass:env KEYSTORE_PASSWORD > /dev/null || { echo "::error::KEYSTORE_PASSWORD ne odgovara ključu"; exit 1; }
+          trap 'rm -f /tmp/key.jks' EXIT
+          printf %s "$KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > /tmp/key.jks || { echo "::error::KEYSTORE_BASE64 is not valid base64"; exit 1; }
+          KEYSTORE_PASSWORD=$(printf %s "$KEYSTORE_PASSWORD" | tr -d ' \r\n'); export KEYSTORE_PASSWORD KEYSTORE_FILE=/tmp/key.jks
+          keytool -list -keystore /tmp/key.jks -storepass:env KEYSTORE_PASSWORD > /dev/null || { echo "::error::KEYSTORE_PASSWORD does not match the key"; exit 1; }
           cd /b/android && sh ./gradlew assembleRelease compileDebugUnitTestJavaWithJavac --console=plain --no-daemon
           cp app/build/outputs/apk/release/app-release.apk "/b/PlotStudio-$APP_VERSION.apk"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "/b/PlotStudio-$APP_VERSION.apk" | grep -q "$OTISAK" || { echo "::error::APK nije potpisan pravim ključem"; exit 1; }
-      - name: Provera i slanje
-        run: cd /b && npx vitest run test/flow-java.test.ts && node scripts/posalji.mjs "PlotStudio-$APP_VERSION.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "/b/PlotStudio-$APP_VERSION.apk" | grep -q "$FINGERPRINT" || { echo "::error::The APK is not signed with the right key"; exit 1; }
+      - name: Check and upload
+        run: cd /b && npx vitest run test/flow-java.test.ts && node scripts/upload.mjs "PlotStudio-$APP_VERSION.apk"
 
-  objava:
-    needs: [priprema, windows, android]
+  publish:
+    needs: [prepare, windows, android]
     runs-on: alpine
     container:
       image: alpine:3
     env:
-      ID: ${{ needs.priprema.outputs.id }}
+      ID: ${{ needs.prepare.outputs.id }}
     steps:
       - run: |
           set -eu
           apk add --no-cache -q curl jq
           V=${TAG#v}
-          curl -fsS -H "Authorization: token $TOKEN" "$API/releases/$ID/assets" | jq -r '.[].name' > ima
-          for f in "PlotStudio-$V.apk" "PlotStudio-Setup-$V.exe" latest.yml; do grep -qxF "$f" ima || { echo "::error::Na izdanju nema $f"; exit 1; }; done
+          curl -fsS -H "Authorization: token $TOKEN" "$API/releases/$ID/assets" | jq -r '.[].name' > have
+          for f in "PlotStudio-$V.apk" "PlotStudio-Setup-$V.exe" latest.yml; do grep -qxF "$f" have || { echo "::error::The release has no $f"; exit 1; }; done
           curl -fsS -o /dev/null -X PATCH -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' -d '{"draft":false}' "$API/releases/$ID"
 
-  # Kopija izdanja na GitHub-u. Izdanje je tada već objavljeno, pa greška ovde njega ne dira.
+  # A copy of the release on GitHub. The release is already public by then, so an error here does not affect it.
   github:
-    needs: [priprema, objava]
+    needs: [prepare, publish]
     runs-on: alpine
     container:
       image: alpine:3
     env:
       GH: https://api.github.com/repos/Trowee/plot_studio
       GH_TOKEN: ${{ secrets.GH_MIRROR_TOKEN }}
-      ID: ${{ needs.priprema.outputs.id }}
+      ID: ${{ needs.prepare.outputs.id }}
     steps:
       - run: |
           set -eu
-          [ -n "$GH_TOKEN" ] || { echo "::warning::Nema tajne GH_MIRROR_TOKEN, pa GitHub nije dobio ovo izdanje"; exit 0; }
+          [ -n "$GH_TOKEN" ] || { echo "::warning::No GH_MIRROR_TOKEN secret, so GitHub did not get this release"; exit 0; }
           apk add --no-cache -q curl jq
           V=${TAG#v}; REL=$(curl -fsS -H "Authorization: token $TOKEN" "$API/releases/$ID")
           gh() { curl -sS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$@"; }
           for f in "PlotStudio-Setup-$V.exe" "PlotStudio-$V.apk"; do curl -fsSL -o "$f" "${REPO%.git}/releases/download/$TAG/$f"; done
-          # kod na GitHub nosi push mirror, pa sačekaj da stigne baš ovaj komit
+          # the push mirror brings the code to GitHub, so wait for exactly this commit
           SHA=$(curl -fsS -H "Authorization: token $TOKEN" "$API/tags/$TAG" | jq -r .commit.sha)
           n=0; until [ "$(gh -o /dev/null -w '%{http_code}' "$GH/commits/$SHA")" = 200 ]; do
-            n=$((n+1)); [ $n -lt 40 ] || { echo "::error::Kod ove verzije nije na GitHub-u, ili token nema pristup. Pritisni Synchronize now kod mirror-a, pa Re-run"; exit 1; }; sleep 15
+            n=$((n+1)); [ $n -lt 40 ] || { echo "::error::The code of this version is not on GitHub, or the token has no access. Press Synchronize now on the mirror, then Re-run"; exit 1; }; sleep 15
           done
           G=$(gh "$GH/releases/tags/$TAG" | jq -r '.id // empty')
           if [ -z "$G" ]; then
             echo "$REL" | jq --arg s "$SHA" '{tag_name,name,body,target_commitish:$s}' > r.json
             gh -X POST "$GH/releases" -d @r.json > o.json; G=$(jq -r '.id // empty' o.json)
-            [ -n "$G" ] || { echo "::error::GitHub nije napravio izdanje: $(jq -r .message o.json). Token mora da ima Contents: Read and write"; exit 1; }
+            [ -n "$G" ] || { echo "::error::GitHub did not create the release: $(jq -r .message o.json). The token needs Contents: Read and write"; exit 1; }
           fi
           for f in "PlotStudio-Setup-$V.exe" "PlotStudio-$V.apk"; do
             A=$(gh "$GH/releases/$G/assets" | jq -r --arg f "$f" '.[] | select(.name == $f) | .id'); [ -z "$A" ] || gh -f -X DELETE "$GH/releases/assets/$A"

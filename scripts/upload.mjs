@@ -1,4 +1,4 @@
-// node scripts/posalji.mjs FAJL... : kači fajlove na izdanje (API, ID i TOKEN iz okruženja). Isti fajl od ranije zamenjuje.
+// node scripts/upload.mjs FILE... : attaches files to the release (API, ID and TOKEN from the environment). An older copy of the same file is replaced.
 import { openAsBlob } from 'node:fs'
 import { basename } from 'node:path'
 const { API, ID, TOKEN } = process.env, headers = { Authorization: 'token ' + TOKEN }

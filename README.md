@@ -1,170 +1,175 @@
 # Plot Studio
 
-Pretvara Elegoo Neptune 4 Plus (ili drugi štampač sa Klipperom i Moonrakerom) u ploter. Ubaciš sliku, izabereš stil, stegneš olovku i pritisneš **Crtaj**. Radi na Windowsu i Androidu.
+Turns an Elegoo Neptune 4 Plus (or another printer with Klipper and Moonraker) into a pen plotter. Add an image, pick a style, clamp a pen and press **Start drawing**. Runs on Windows and Android, in English and Serbian.
 
-1. [Šta ti treba](#šta-ti-treba)
-2. [Odštampaj držač](#1-odštampaj-držač)
-3. [Namesti držač](#2-namesti-držač)
-4. [Instaliraj aplikaciju](#3-instaliraj-aplikaciju)
-5. [Prvi crtež](#4-prvi-crtež)
-6. [Kad nešto ne valja](#kad-nešto-ne-valja)
+1. [What you need](#what-you-need)
+2. [Print the holder](#1-print-the-holder)
+3. [Mount the holder](#2-mount-the-holder)
+4. [Install the app](#3-install-the-app)
+5. [First drawing](#4-first-drawing)
+6. [When something is wrong](#when-something-is-wrong)
 
-> **Na čemu je provereno:** Neptune 4 Plus sa Type-C glavom, Eddy senzorom i M3 držačem odavde. Na drugom štampaču proveri mere držača i prvi put crtaj sa rukom na dugmetu **Hitno stani**.
+> **What it was tested on:** one Neptune 4 Plus with a Type-C hotend, an Eddy probe and the M3 holder from this page. On any other printer check the holder measurements first, and keep a hand on **Emergency stop** during the first drawing.
 
-## Šta ti treba
+## What you need
 
-- Štampač sa Klipperom, na istoj mreži kao telefon ili računar
-- Odštampan držač i jedan **M3 × 16 mm** šraf. Matica ne mora. Šraf od 12 mm je dovoljan samo za marker deblji od 10 mm
-- Marker ili olovka debljine **8 do 11,5 mm**. Tanju hemijsku omotaj trakom do 8 mm
-- Parče EVA pene, bar 3 × 3 cm, i obična papirna lepljiva traka
-- Papir A5, A4, Letter ili svoj format
+- A printer with Klipper and Moonraker, on the same network as your phone or computer
+- The printed holder and one **M3 × 16 mm** screw. A nut is optional. A 12 mm screw is only long enough for a marker thicker than 10 mm
+- A marker or pen **8 to 11.5 mm** thick. Wrap a thinner ballpoint with tape up to 8 mm
+- A piece of EVA foam, at least 3 × 3 cm, and plain masking tape
+- Paper: A5, A4, Letter or your own size
 
-## 1. Odštampaj držač
+## 1. Print the holder
 
-Osnova je **[Neptune 4 Pen Plotter](https://www.printables.com/model/805521-neptune-4-pen-plotter)** sa Printables-a, fajl `pen mount V7.stl`. Model nije moj i zato nije u ovom repou: skini ga sa te strane.
+The base is **[Neptune 4 Pen Plotter](https://www.printables.com/model/805521-neptune-4-pen-plotter)** on Printables, file `pen mount V7.stl`. The model is not mine, so it is not in this repo: download it from that page.
 
-**Imaš M5 šraf?** Odštampaj original i preskoči na [korak 2](#2-namesti-držač).
+**Got an M5 screw?** Print the original and skip to [step 2](#2-mount-the-holder).
 
-**Imaš samo M3?** Skripta [`holder/make_holder_M3.py`](holder/make_holder_M3.py) ga prepravi. Dodaje i V-žleb, pa marker uvek stoji pravo. Treba ti [Python](https://www.python.org/downloads/):
+**Only have M3?** The script [`holder/make_holder_M3.py`](holder/make_holder_M3.py) converts it. It also adds a V groove, so the marker always sits straight. You need [Python](https://www.python.org/downloads/):
 
 ```
 pip install trimesh numpy shapely manifold3d scipy networkx
-python holder/make_holder_M3.py "pen mount V7.stl" drzac.stl drzac_za_stampu.stl
+python holder/make_holder_M3.py "pen mount V7.stl" holder.stl holder_print.stl
 ```
 
-Na kraj dodaj `--matica` ako imaš M3 maticu: tada dobiješ i žleb za nju. Bez toga šraf sam seče navoj u plastici.
+Add `--nut` at the end if you have an M3 nut, and you get a slot for it. Without it the screw cuts its own thread in the plastic.
 
-U slicer ubaci **`drzac_za_stampu.stl`**:
+Load **`holder_print.stl`** into your slicer:
 
-| Podešavanje | Vrednost |
+| Setting | Value |
 | --- | --- |
-| Materijal | PETG ili PLA |
-| Sloj | 0,2 mm |
-| Zidovi | 4 |
-| Ispuna | 40 % |
-| Podrška | ne treba |
-| Položaj | ne okreći, već je okrenut kako treba |
+| Material | PETG or PLA |
+| Layer | 0.2 mm |
+| Walls | 4 |
+| Infill | 40% |
+| Supports | none |
+| Orientation | leave it, it is already turned the right way |
 
-## 2. Namesti držač
+## 2. Mount the holder
 
-1. Bez matice: zavrni M3 šraf u prazan držač **polako**, malo napred pa malo nazad, da napravi navoj. Izvadi ga. Sa maticom: gurni maticu u žleb.
-2. Isključi štampač i sačekaj da se dizna ohladi.
-3. Zakači držač na glavu njenim šrafom. Držač ide 33,5 mm ispod sredine tog šrafa, pa od šrafa do vrha dizne mora da bude **više od 36 mm**.
-4. Pogledaj sa strane: **nijedan deo držača ne sme biti niži od dizne ni od senzora.** Ako jeste, ne pali štampač sa njim.
-5. Rukom polako prevuci glavu skroz levo, desno, napred i nazad. Držač i kablovi ne smeju nigde da zapnu.
-6. Olovku još ne stavljaj.
+1. Without a nut: drive the M3 screw into the empty holder **slowly**, a bit forward and a bit back, so it cuts a thread. Take it out again. With a nut: push the nut into its slot.
+2. Turn the printer off and let the nozzle cool down.
+3. Attach the holder to the print head with the head's own screw. The holder reaches 33.5 mm below the center of that screw, so the distance from the screw to the nozzle tip must be **more than 36 mm**.
+4. Look from the side: **no part of the holder may be lower than the nozzle or the probe.** If it is, do not turn the printer on with it.
+5. Slowly push the head by hand all the way left, right, front and back. The holder and cables must not catch on anything.
+6. Do not put the pen in yet.
 
-U konfiguraciji štampača ne treba ništa da menjaš.
+The printer configuration does not need any changes.
 
-## 3. Instaliraj aplikaciju
+## 3. Install the app
 
-Preuzmi sa [Releases](https://git.nnstdios.com/Trowe/plot_studio/releases) (ista izdanja od verzije 1.1.0 stoje i na [GitHub-u](https://github.com/Trowee/plot_studio/releases)):
+Download it from Releases on [GitHub](https://github.com/Trowee/plot_studio/releases) or [Forgejo](https://git.nnstdios.com/Trowe/plot_studio/releases), they are the same:
 
-- **Windows:** `PlotStudio-Setup-*.exe`. Program nije plaćeno potpisan, pa Windows može da pita: *Više informacija → Ipak pokreni*.
-- **Android 7 ili noviji:** `PlotStudio-*.apk`. Prvi put telefon traži dozvolu za instalaciju iz pregledača.
+- **Windows:** `PlotStudio-Setup-*.exe`. The program has no paid signature, so Windows may ask: *More info → Run anyway*.
+- **Android 7 or newer:** `PlotStudio-*.apk`. The first time, the phone asks you to allow installing from the browser.
 
-Otvori aplikaciju, pritisni **Poveži štampač** i upiši njegovu IP adresu. Piše na ekranu štampača, u podešavanjima mreže. Aplikacija je pamti, a menja se u podešavanjima.
+Open the app, press **Connect printer** and type the printer's IP address. You find it on the printer screen, in the network settings. The app remembers it, and you can change it in the settings.
 
-Kad izađe nova verzija, pojavi se dugme **Ažuriraj**. Na Windowsu se aplikacija sama zatvori, ažurira i otvori. Na Androidu na kraju stigne obaveštenje na koje dodirneš, jer Android ne dozvoljava aplikaciji da se sama otvori.
+The app follows the language of your device. To change it: **Settings → App → Language**.
 
-## 4. Prvi crtež
+When a new version is out, an **Update** button appears. On Windows the app closes, updates and opens by itself. On Android you get a notification to tap at the end, because Android does not let an app open itself.
 
-Otvori **Štampač** i idi redom. Aplikacija otvara korak po korak.
+## 4. First drawing
 
-1. **Home.** Sto prazan, olovka izvađena. Ostavi uključeno **Izmeri i neravnine stola** i pritisni **Home bez olovke**. Merenje radiš samo prvi put.
-2. **Pena u uglu.** Zalepi penu u prednji desni ugao stola, tu ostaje stalno. Pritisni **Spusti glavu**, stegni olovku tako da vrh dodirne sto, dovedi vrh iznad sredine pene i pritisni **Zapamti penu ovde**.
-3. **Papir.** Zalepi papir trakom na sva četiri ugla. Dovedi vrh iznad donjeg levog ugla i pritisni **Zapamti ugao papira**. Ako olovka vuče po papiru, pritisni **Podigni olovku**.
-4. **Olovka.** Pritisni **Idi na penu**, popusti olovku, pusti je da vrh tek dodirne penu i stegni. Pritisni **Stegnuta je**, pa **Proba**. Ako crtica bledi, povećaj **Pritisak olovke**.
-5. **Crtanje.** U delu **Crtež** dodaj sliku i izaberi stil. Vrati se na **Štampač**, pritisni **Pokaži okvir bez crtanja** da vidiš gde će crtež stati, pa **Crtaj**.
+Open **Printer** and go step by step. The app opens the steps one after another.
 
-Dok crta možeš da menjaš tempo i pritisak ili da pauziraš. Kad završi, olovka se digne bar 10 cm. Za sledeći crtež samo promeni papir. Home ti ponovo treba tek kad se štampač ugasi, restartuje ili mu se ugase motori.
+1. **Home.** Empty bed, pen out. Leave **Also measure the bed** on and press **Home without pen**. You only measure the first time.
+2. **Corner foam.** Stick the foam in the front right corner of the bed, it stays there for good. Press **Lower head**, clamp the pen so its tip touches the bed, bring the tip over the center of the foam and press **Save foam here**.
+3. **Paper.** Tape the paper down at all four corners. Bring the tip over the bottom left corner and press **Save paper corner**. If the pen drags on the paper, press **Raise pen**.
+4. **Pen.** Press **Go to foam**, loosen the pen, let the tip just touch the foam and clamp it. Press **It is clamped**, then **Test**. If the line is faint, increase **Pen pressure**.
+5. **Plotting.** In **Drawing** add an image and pick a style. Go back to **Printer**, press **Trace the frame without drawing** to see where the drawing will go, then **Start drawing**.
 
-### Home sa stegnutom olovkom
+While it draws you can change the pace and pressure, or pause. When it is done, the pen goes up at least 10 cm. For the next drawing just change the paper. You need to home again only when the printer is turned off, restarted or its motors turn off.
 
-Vrh olovke je oko 6 mm niži od dizne, a senzor visinu meri skoro na samom stolu. Zato **običan Home sa stegnutom olovkom udara u sto**, koliko god da se glava pre toga digne.
+### Homing with the pen clamped
 
-Dugme **Home sa stegnutom olovkom** digne glavu 5 cm i ode skroz desno, da olovka visi van stola. Tu stane i pita te da pogledaš, pa se spusti tek kad potvrdiš. Potrebni su Eddy senzor i ova dva reda u `printer.cfg`:
+The pen tip is about 6 mm lower than the nozzle, and the probe measures the height almost at the bed. So **normal homing with a clamped pen hits the bed**, no matter how high the head goes first.
+
+**Home with pen clamped** raises the head 5 cm and moves it all the way right, so the pen hangs off the bed. There it stops and asks you to look, and goes down only after you confirm. It needs an Eddy probe and these two lines in `printer.cfg`:
 
 ```
 [force_move]
 enable_force_move: true
 ```
 
-Ovo još nije isprobano na pravom štampaču. Prvi put gledaj i drži ruku na **Hitno stani**.
+This is experimental: it has not been tried on a real printer yet. The first time, watch it and keep a hand on **Emergency stop**.
 
-### Pre obične 3D štampe
+### Before normal 3D printing
 
-Izvadi olovku, skini držač i penu, pa restartuj štampač. Crteže za ploter ne puštaj kao obične poslove iz Fluidd-a: uvek ih otvori u aplikaciji.
+Take out the pen, remove the holder and the foam, then restart the printer. Do not start plotter drawings as normal jobs from Fluidd: always open them in the app.
 
-## Šta ume
+## What it can do
 
-- **27 stilova.** Za portrete kreni od **Najlepši miks**: čiste konture, brada i obrve dlaka po dlaka, senka samo gde treba. Tu su i skica, gravura, talasi, spirala, jedna linija, lavirint, goblen, slika od tvog teksta i drugi. Svaki ima svoja podešavanja
-- **Samo lik:** jednim dodirom skloni pozadinu. Radi na uređaju, slika nikud ne ide
-- **Tekst**, latinica i ćirilica, i gotovi oblici
-- **Crtanje rukom** mišem, prstom ili olovkom, sa gumicom i ogledalom, i preko fotografije
-- SVG i G-code, isecanje, okretanje, sačuvani crteži
-- Brzine Fino, Normalno, Brzo, Turbo i Svoje
-- Pauza i nastavak, kamera, isto crtanje vidljivo na telefonu i računaru
-- Na telefonu crtanje teče i kad se ekran ugasi
+- **27 styles.** For portraits start with **Best mix**: clean outlines, beard and brows hair by hair, shading only where needed. There are also sketch, engraving, waves, spiral, one line, maze, cross-stitch, an image made of your own text and more. Each has its own settings
+- **Person only:** removes the background with one tap. It runs on your device, the image never leaves it
+- **Text**, Latin and Cyrillic, and ready-made shapes
+- **Drawing by hand** with a mouse, finger or stylus, with an eraser and mirror, also over a photo
+- SVG and G-code, cropping, rotating, saved drawings
+- Speeds Fine, Normal, Fast, Turbo and Custom
+- Bed mesh compensation, so the pen writes evenly everywhere
+- Pause and resume, camera, the same drawing visible on phone and computer
+- On the phone it keeps drawing with the screen off
 
-## Kad nešto ne valja
+## When something is wrong
 
-| Šta se dešava | Šta da uradiš |
+| What happens | What to do |
 | --- | --- |
-| Olovka ne dodiruje papir | Korak **Olovka** ponovo, pa povećaj pritisak po 0,1 mm |
-| Negde piše, a negde ne | Izvadi olovku i uradi Home sa uključenim **Izmeri i neravnine stola** |
-| Vuče liniju kad ne treba | Smanji pritisak, ili u podešavanjima povećaj **Podizanje olovke** |
-| Ostaju kapi na početku linije | U podešavanjima uključi **Crtica pre crtanja** i uzmi brzinu **Brzo** |
-| Papir se pomera | Zalepi ga i po sredini ivica, pa smanji pritisak |
-| Crtež ide preko ivice | Ponovo zapamti ugao papira i proveri veličinu papira |
-| Linije drhte | Dotegni šraf držača i uzmi brzinu **Fino** |
-| Piše da nema Home-a | Ugasili su se motori ili se štampač restartovao. Uradi Home ponovo |
-| **Najlepši miks** ne vidi lice | Uzmi sliku gde je lice okrenuto ka kameri i veće, ili izaberi **Portret** |
+| The pen does not touch the paper | Do the **Pen** step again, then add pressure in 0.1 mm steps |
+| It writes in some places and not in others | Take the pen out and home with **Also measure the bed** on |
+| It drags a line where it should not | Reduce the pressure, or increase **Pen lift** in the settings |
+| Blobs at the start of lines | Turn on **Prime line before drawing** in the settings and use the **Fast** speed |
+| The paper moves | Tape the middle of the edges too, then reduce the pressure |
+| The drawing runs over the edge | Save the paper corner again and check the paper size |
+| Lines are shaky | Tighten the holder screw and use the **Fine** speed |
+| It says to home again | The motors turned off or the printer restarted. Home again |
+| **Best mix** does not see the face | Use a photo where the face looks at the camera and is bigger, or pick **Portrait** |
 
-## Razvoj
+## Development
 
 ```
 npm install
-npm run dev              # u pregledaču; ?host=ADRESA bira štampač
+npm run dev              # in the browser; ?host=ADDRESS picks the printer
 npm test
 npm run desktop          # Electron
-npm run desktop:setup    # Windows instaler u release/
+npm run desktop:setup    # Windows installer in release/
 npm run android:sync && cd android && ./gradlew assembleRelease
 ```
 
-`node test/fake.ts 7300 20` pokreće lažni štampač na `127.0.0.1:7300`, da se sve proba bez pravog.
-Test `flow-java` vozi Android kod na računaru; pre njega pokreni `gradlew compileDebugUnitTestJavaWithJavac`.
+`node test/fake.ts 7300 20` starts a fake printer at `127.0.0.1:7300`, so you can try everything without a real one.
+The `flow-java` test drives the Android code on a computer; run `gradlew compileDebugUnitTestJavaWithJavac` before it.
 
-| Folder | Šta je |
+| Folder | What it is |
 | --- | --- |
-| `src/core` | geometrija, stilovi, tekst, upravljanje štampačem, vođenje posla |
-| `src/ui` | ekran (React, shadcn) |
+| `src/core` | geometry, styles, text, printer control, running a job, translations |
+| `src/ui` | the screen (React, shadcn) |
 | `desktop` | Electron |
-| `holder` | skripta za M3 držač |
-| `android` | Capacitor i Java: servis za crtanje i ažuriranje |
+| `holder` | script for the M3 holder |
+| `android` | Capacitor and Java: the drawing service and updates |
 
-## Novo izdanje
+Texts are written in English in the code and translated in [`src/core/sr.ts`](src/core/sr.ts). A test fails if a translation is missing.
+
+## New release
 
 ```
 npm run release
 ```
 
-Podigne verziju, napravi oznaku `vX.Y.Z` i pošalje je na git. Server tada napravi Windows instaler i APK i objavi ih zajedno (oko 10 minuta). Za veći skok pokreni `npm version minor` pa `git push --follow-tags`. Isto radi i dugme *New release* na sajtu, uz oznaku oblika `v1.2.3`. Običan push ne pravi ništa.
+This raises the version, creates a `vX.Y.Z` tag and pushes it. The server then builds the Windows installer and the APK and publishes them together (about 10 minutes). For a bigger step run `npm version minor`, then `git push --follow-tags`. The *New release* button on the site does the same, with a tag like `v1.2.3`. A plain push builds nothing.
 
-APK mora uvek biti potpisan istim ključem. U [Settings → Actions → Secrets](https://git.nnstdios.com/Trowe/plot_studio/settings/actions/secrets) moraju da stoje:
+The APK must always be signed with the same key. [Settings → Actions → Secrets](https://git.nnstdios.com/Trowe/plot_studio/settings/actions/secrets) must contain:
 
-- `KEYSTORE_BASE64`: sadržaj keystore fajla u base64
-- `KEYSTORE_PASSWORD`: lozinka
+- `KEYSTORE_BASE64`: the keystore file in base64
+- `KEYSTORE_PASSWORD`: its password
 
-Bez ta dva se izdanje ne objavljuje. Ključ se čuva u `kljuc/`, van gita. **Napravi rezervnu kopiju:** bez njega telefon ne prihvata nove verzije preko stare.
+Without these two nothing is published. **Keep a backup of the key**, outside git: without it phones do not accept new versions over the old one.
 
-### Izdanja na GitHub-u
+### Releases on GitHub
 
-Kod na [GitHub](https://github.com/Trowee/plot_studio) nosi push mirror iz Forgejo-a. Mirror ne prenosi izdanja, pa to na kraju radi posao `github` iz [`izdanje.yaml`](.forgejo/workflows/izdanje.yaml). Treba mu tajna `GH_MIRROR_TOKEN`: GitHub *fine-grained* token samo za taj repo, sa dozvolom **Contents: Read and write**. Bez nje se izdanje objavi samo na Forgejo-u.
+A push mirror from Forgejo brings the code to [GitHub](https://github.com/Trowee/plot_studio). A mirror does not carry releases, so the `github` job in [`release.yaml`](.forgejo/workflows/release.yaml) does that at the end. It needs the secret `GH_MIRROR_TOKEN`: a GitHub *fine-grained* token for this repo only, with **Contents: Read and write**. Without it the release is published only on Forgejo.
 
-Za probu ažuriranja napravi instaler sa `-c.extraMetadata.probniIzvor=http://127.0.0.1:PORT` i na tom portu posluži novije izdanje.
+To test updating, build an installer with `-c.extraMetadata.testFeed=http://127.0.0.1:PORT` and serve a newer release on that port.
 
-## Zasluge
+## Credits
 
-- Držač: autor modela [Neptune 4 Pen Plotter](https://www.printables.com/model/805521-neptune-4-pen-plotter)
-- Prepoznavanje lika i lica: [MediaPipe](https://github.com/google-ai-edge/mediapipe), Apache-2.0
+- Holder: the author of [Neptune 4 Pen Plotter](https://www.printables.com/model/805521-neptune-4-pen-plotter)
+- Person and face detection: [MediaPipe](https://github.com/google-ai-edge/mediapipe), Apache-2.0

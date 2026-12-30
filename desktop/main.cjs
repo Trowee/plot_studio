@@ -4,7 +4,11 @@ const DIST = path.join(__dirname, '..', 'dist'), REPO = 'https://git.nnstdios.co
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 if (process.env.PLOT_DATA) app.setPath('userData', process.env.PLOT_DATA)
-let win = null, block = null, leaving = false
+let win = null, block = null, leaving = false, lang = 'en'
+const CLOSE = {
+  en: { message: 'A drawing is running', detail: 'If you close the app, drawing stops and the pen may stay on the paper. Press Pause first.', buttons: ['Stay', 'Close anyway'] },
+  sr: { message: 'Crtanje je u toku', detail: 'Ako zatvoriš aplikaciju, crtanje staje i olovka može da ostane na papiru. Prvo pritisni Pauza.', buttons: ['Ostani', 'Ipak zatvori'] },
+}
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus() } })
@@ -31,36 +35,37 @@ function open() {
   win.on('close', e => {
     if (block === null || leaving) return
     e.preventDefault()
-    dialog.showMessageBox(win, { type: 'warning', message: 'Crtanje je u toku', detail: 'Ako zatvoriš aplikaciju, crtanje staje i olovka može da ostane na papiru. Prvo pritisni Pauza.', buttons: ['Ostani', 'Ipak zatvori'], defaultId: 0, cancelId: 0 }).then(r => { if (r.response === 1) { leaving = true; win.close() } })
+    dialog.showMessageBox(win, { type: 'warning', ...CLOSE[lang], defaultId: 0, cancelId: 0 }).then(r => { if (r.response === 1) { leaving = true; win.close() } })
   })
   void win.loadURL('app://localhost/')
 }
 const mine = e => e.senderFrame?.url.startsWith('app://localhost/')
 ipcMain.handle('http', async (e, method, url, body, ms) => {
-  if (!mine(e) || !['GET', 'POST'].includes(method) || !/^https?:\/\//.test(url)) throw Error('odbijeno')
+  if (!mine(e) || !['GET', 'POST'].includes(method) || !/^https?:\/\//.test(url)) throw Error('rejected')
   const r = await net.fetch(url, { method, body: body ?? undefined, headers: body === null ? {} : { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(ms), cache: 'no-store', credentials: 'omit' })
   return { status: r.status, body: await r.text() }
 })
 ipcMain.handle('ips', () => Object.values(os.networkInterfaces()).flat().filter(a => a.family === 'IPv4' && !a.internal).map(a => a.address))
+ipcMain.on('lang', (e, l) => { if (mine(e) && Object.hasOwn(CLOSE, l)) lang = l })
 ipcMain.on('awake', (e, on) => {
   if (!mine(e)) return
   if (on && block === null) block = powerSaveBlocker.start('prevent-app-suspension')
   if (!on && block !== null) { powerSaveBlocker.stop(block); block = null }
 })
-// Jedan klik: skini novu verziju, tiho je instaliraj i ponovo otvori aplikaciju. Instaler se proverava po sha512 iz latest.yml.
+// One click: download the new version, install it silently and reopen the app. The installer is checked against the sha512 in latest.yml. The app translates the messages.
 ipcMain.handle('install', async (e, tag) => {
-  if (!mine(e) || !/^v\d+\.\d+\.\d+$/.test(tag)) return 'odbijeno'
-  if (!app.isPackaged) return 'Ažuriranje radi samo u instaliranoj aplikaciji'
+  if (!mine(e) || !/^v\d+\.\d+\.\d+$/.test(tag)) return 'rejected'
+  if (!app.isPackaged) return 'Updates only work in the installed app'
   const { autoUpdater } = require('electron-updater')
   autoUpdater.autoDownload = false; autoUpdater.autoInstallOnAppQuit = false; autoUpdater.disableWebInstaller = true
-  const base = require('../package.json').probniIzvor ?? `${REPO}/releases/download/${tag}` // probniIzvor postoji samo u probnim izdanjima, vidi README
+  const base = require('../package.json').testFeed ?? `${REPO}/releases/download/${tag}` // testFeed exists only in test builds, see README
   autoUpdater.setFeedURL({ provider: 'generic', url: base })
   autoUpdater.removeAllListeners('download-progress'); autoUpdater.on('download-progress', p => win?.webContents.send('progress', Math.round(p.percent)))
   try {
     const r = await autoUpdater.checkForUpdates()
-    if (!r || !r.isUpdateAvailable) return 'Nova verzija još nije spremna. Probaj malo kasnije'
+    if (!r || !r.isUpdateAvailable) return 'The new version is not ready yet. Try again a bit later'
     await autoUpdater.downloadUpdate()
     setTimeout(() => { leaving = true; autoUpdater.quitAndInstall(true, true) }, 300)
     return ''
-  } catch (x) { return 'Ažuriranje nije uspelo: ' + String(x?.message ?? x).split('\n')[0].slice(0, 160) }
+  } catch (x) { return 'Update failed: ' + String(x?.message ?? x).split('\n')[0].slice(0, 160) }
 })

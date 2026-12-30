@@ -1,3 +1,4 @@
+import { t } from '@/core/i18n'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Circle, Eraser, FlipHorizontal2, Hand, Image as ImageIcon, Maximize, PenLine, Redo2, Slash, Square, Trash2, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -8,11 +9,11 @@ import type { Studio } from '@/studio'
 import { Range } from './bits'
 
 type Tool = 'pen' | 'line' | 'rect' | 'circle' | 'rub' | 'hand'
-const TOOLS: { id: Tool; name: string; icon: typeof PenLine }[] = [{ id: 'pen', name: 'Olovka', icon: PenLine }, { id: 'line', name: 'Prava linija', icon: Slash }, { id: 'rect', name: 'Pravougaonik', icon: Square }, { id: 'circle', name: 'Krug', icon: Circle }, { id: 'rub', name: 'Gumica', icon: Eraser }, { id: 'hand', name: 'Pomeri papir', icon: Hand }]
+const TOOLS: { id: Tool; name: string; icon: typeof PenLine }[] = [{ id: 'pen', name: 'Pen', icon: PenLine }, { id: 'line', name: 'Straight line', icon: Slash }, { id: 'rect', name: 'Rectangle', icon: Square }, { id: 'circle', name: 'Circle', icon: Circle }, { id: 'rub', name: 'Eraser', icon: Eraser }, { id: 'hand', name: 'Move paper', icon: Hand }]
 const MIRROR = [1, 2, 4, 8, 12]
 interface View { k: number; x: number; y: number }
 
-/** Potez iz ruke: izbaci drhtaj miša, pa zaobli. */
+/** A stroke by hand: remove the mouse jitter, then round it. */
 function tidy(p: Line, e: number): Line {
   let q = rdp(p, e); if (q.length < 3) return q
   for (let i = 0; i < 2; i++) { const r: Line = [q[0]]; for (let j = 1; j < q.length; j++) { const a = q[j - 1], b = q[j]; if (j > 1) r.push([a[0] * .75 + b[0] * .25, a[1] * .75 + b[1] * .25]); if (j < q.length - 1) r.push([a[0] * .25 + b[0] * .75, a[1] * .25 + b[1] * .75]) } r.push(q[q.length - 1]); q = r }
@@ -20,13 +21,13 @@ function tidy(p: Line, e: number): Line {
 }
 function shaped(t: Tool, a: Pt, b: Pt): Line {
   let dx = b[0] - a[0], dy = b[1] - a[1]
-  if (t === 'line') { const g = Math.atan2(dy, dx), s = Math.round(g / (Math.PI / 4)) * Math.PI / 4, n = Math.hypot(dx, dy); return Math.abs(g - s) < .07 ? [a, [a[0] + n * Math.cos(s), a[1] + n * Math.sin(s)]] : [a, b] }   // skoro prava linija postaje prava
+  if (t === 'line') { const g = Math.atan2(dy, dx), s = Math.round(g / (Math.PI / 4)) * Math.PI / 4, n = Math.hypot(dx, dy); return Math.abs(g - s) < .07 ? [a, [a[0] + n * Math.cos(s), a[1] + n * Math.sin(s)]] : [a, b] }   // an almost straight line becomes straight
   if (Math.abs(Math.abs(dx) - Math.abs(dy)) < .1 * Math.max(Math.abs(dx), Math.abs(dy))) { const m = (Math.abs(dx) + Math.abs(dy)) / 2; dx = Math.sign(dx) * m; dy = Math.sign(dy) * m }
   if (t === 'rect') return [a, [a[0] + dx, a[1]], [a[0] + dx, a[1] + dy], [a[0], a[1] + dy], a]
   const rx = dx / 2, ry = dy / 2, n = Math.max(24, Math.min(180, Math.round((Math.abs(rx) + Math.abs(ry)) * 1.5))); return Array.from({ length: n + 1 }, (_, i) => [a[0] + rx + rx * Math.cos(i * 2 * Math.PI / n), a[1] + ry + ry * Math.sin(i * 2 * Math.PI / n)] as Pt)
 }
 
-/** Crtanje mišem, prstom ili olovkom preko celog ekrana. Sve se računa u milimetrima papira. */
+/** Drawing with a mouse, finger or stylus over the whole screen. Everything is in millimeters of paper. */
 export function Board({ st, box, W, H, margin, close }: { st: Studio; box: Rect; W: number; H: number; margin: number; close: () => void }) {
   const wrap = useRef<HTMLDivElement>(null), base = useRef<HTMLCanvasElement>(null), top = useRef<HTMLCanvasElement>(null), [size, setSize] = useState<Pt>([0, 0]), [view, setView] = useState<View | null>(null)
   const [tool, setTool] = useState<Tool>('pen'), [mir, setMir] = useState(1), [under, setUnder] = useState(true), [r, setR] = useState(5), bmp = st.src?.kind === 'image' ? st.src.bmp : null
@@ -66,7 +67,7 @@ export function Board({ st, box, W, H, margin, close }: { st: Studio; box: Rect;
   const down = (e: React.PointerEvent) => {
     if (e.pointerType === 'pen') stylus.current = true
     e.currentTarget.setPointerCapture(e.pointerId); ptr.current.set(e.pointerId, [e.clientX, e.clientY])
-    if (ptr.current.size > 1 || tool === 'hand' || e.button === 1 || (stylus.current && e.pointerType === 'touch')) { draw.current = null; cur.current = []; live(); return }        // drugi prst: pomeranje i zum umesto crtanja; uz olovku dlan ne crta
+    if (ptr.current.size > 1 || tool === 'hand' || e.button === 1 || (stylus.current && e.pointerType === 'touch')) { draw.current = null; cur.current = []; live(); return }        // second finger: move and zoom instead of drawing; with a stylus the palm does not draw
     if (e.button) return
     draw.current = e.pointerId; const p = mm(e); cur.current = [p]; if (tool === 'rub') { rubAt(p, true); live(p) }
   }
@@ -87,7 +88,7 @@ export function Board({ st, box, W, H, margin, close }: { st: Studio; box: Rect;
     draw.current = null; const p = cur.current; cur.current = []; live(); if (e.type === 'pointercancel' || tool === 'rub') return
     const a = p[0], b = p[p.length - 1], tap = p.every(q => Math.hypot(q[0] - a[0], q[1] - a[1]) < .5)
     if (tap && tool !== 'pen') return
-    const l = tap ? Array.from({ length: 9 }, (_, i) => [a[0] + .35 * Math.cos(i * Math.PI / 4), a[1] + .35 * Math.sin(i * Math.PI / 4)] as Pt) : tool === 'pen' ? tidy(p, .8 / v.k) : shaped(tool, a, b)        // dodir ostavlja tačku
+    const l = tap ? Array.from({ length: 9 }, (_, i) => [a[0] + .35 * Math.cos(i * Math.PI / 4), a[1] + .35 * Math.sin(i * Math.PI / 4)] as Pt) : tool === 'pen' ? tidy(p, .8 / v.k) : shaped(tool, a, b)        // a tap leaves a dot
     st.add(copies(l).map(c => c.map(q => unmap({ map }, q))))
   }
   const keys = useRef<(e: KeyboardEvent) => void>(() => {})
@@ -95,24 +96,24 @@ export function Board({ st, box, W, H, margin, close }: { st: Studio; box: Rect;
   useEffect(() => { const f = (e: KeyboardEvent) => keys.current(e); addEventListener('keydown', f); return () => removeEventListener('keydown', f) }, [])
 
   return (
-    <div role="dialog" aria-label="Crtanje rukom" className="fixed inset-0 z-40 flex flex-col bg-background pt-[var(--safe-area-inset-top,env(safe-area-inset-top,0px))] pb-[var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))]">
+    <div role="dialog" aria-label={t('Drawing by hand')} className="fixed inset-0 z-40 flex flex-col bg-background pt-[var(--safe-area-inset-top,env(safe-area-inset-top,0px))] pb-[var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))]">
       <div className="flex h-14 shrink-0 items-center gap-1 border-b px-2">
-        <Button variant="ghost" size="icon" aria-label="Vrati" title="Vrati" disabled={!st.undos} onClick={st.back}><Undo2 /></Button>
-        <Button variant="ghost" size="icon" aria-label="Ponovi" title="Ponovi" disabled={!st.redos} onClick={st.again}><Redo2 /></Button>
-        <Button variant="ghost" size="icon" aria-label="Obriši sve" title="Obriši sve" disabled={!st.all().length} onClick={st.wipe}><Trash2 /></Button>
-        <Button variant="ghost" size="icon" aria-label="Ceo papir" title="Ceo papir" onClick={fit}><Maximize /></Button>
-        {bmp && <Button variant={under ? 'secondary' : 'ghost'} size="icon" aria-label="Slika ispod" title="Slika ispod" aria-pressed={under} onClick={() => setUnder(!under)}><ImageIcon /></Button>}
+        <Button variant="ghost" size="icon" aria-label={t('Undo')} title={t('Undo')} disabled={!st.undos} onClick={st.back}><Undo2 /></Button>
+        <Button variant="ghost" size="icon" aria-label={t('Redo')} title={t('Redo')} disabled={!st.redos} onClick={st.again}><Redo2 /></Button>
+        <Button variant="ghost" size="icon" aria-label={t('Clear all')} title={t('Clear all')} disabled={!st.all().length} onClick={st.wipe}><Trash2 /></Button>
+        <Button variant="ghost" size="icon" aria-label={t('Fit paper')} title={t('Fit paper')} onClick={fit}><Maximize /></Button>
+        {bmp && <Button variant={under ? 'secondary' : 'ghost'} size="icon" aria-label={t('Image underneath')} title={t('Image underneath')} aria-pressed={under} onClick={() => setUnder(!under)}><ImageIcon /></Button>}
         <span className="flex-1" />
-        <Button data-slot="dialog-close" onClick={close}><Check />Gotovo</Button>
+        <Button data-slot="dialog-close" onClick={close}><Check />{t('Done')}</Button>
       </div>
       <div ref={wrap} className={cn('relative min-h-0 flex-1 touch-none overflow-hidden bg-muted select-none', tool === 'hand' ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair')} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => { if (tool === 'rub' && draw.current === null) live() }} onContextMenu={e => e.preventDefault()}>
-        <canvas ref={base} className="absolute inset-0 size-full" /><canvas ref={top} aria-label="Platno za crtanje" className="absolute inset-0 size-full" />
+        <canvas ref={base} className="absolute inset-0 size-full" /><canvas ref={top} aria-label={t('Drawing canvas')} className="absolute inset-0 size-full" />
       </div>
       <div className="grid shrink-0 gap-2 border-t p-2">
-        {tool === 'rub' && <div className="mx-auto w-full max-w-md px-2"><Range label="Veličina gumice" value={r} min={1} max={30} show={x => x + ' mm'} onChange={setR} /></div>}
+        {tool === 'rub' && <div className="mx-auto w-full max-w-md px-2"><Range label={t('Eraser size')} value={r} min={1} max={30} show={x => x + ' mm'} onChange={setR} /></div>}
         <div className="flex items-center justify-center gap-1">
-          <div role="radiogroup" aria-label="Alat" className="flex gap-1">{TOOLS.map(({ id, name, icon: I }) => <Button key={id} role="radio" aria-checked={tool === id} aria-label={name} title={name} variant={tool === id ? 'default' : 'ghost'} size="icon" onClick={() => setTool(id)}><I /></Button>)}</div>
-          <Button variant={mir > 1 ? 'secondary' : 'ghost'} aria-label={mir > 1 ? `Ogledalo, ${mir} puta` : 'Ogledalo isključeno'} title="Ogledalo" className="px-2.5 tabular-nums" onClick={() => setMir(MIRROR[(MIRROR.indexOf(mir) + 1) % MIRROR.length])}><FlipHorizontal2 />{mir > 1 && mir + '×'}</Button>
+          <div role="radiogroup" aria-label={t('Tool')} className="flex gap-1">{TOOLS.map(({ id, name, icon: I }) => <Button key={id} role="radio" aria-checked={tool === id} aria-label={t(name)} title={t(name)} variant={tool === id ? 'default' : 'ghost'} size="icon" onClick={() => setTool(id)}><I /></Button>)}</div>
+          <Button variant={mir > 1 ? 'secondary' : 'ghost'} aria-label={mir > 1 ? t('Mirror, {0} times', mir) : t('Mirror off')} title={t('Mirror')} className="px-2.5 tabular-nums" onClick={() => setMir(MIRROR[(MIRROR.indexOf(mir) + 1) % MIRROR.length])}><FlipHorizontal2 />{mir > 1 && mir + '×'}</Button>
         </div>
       </div>
     </div>

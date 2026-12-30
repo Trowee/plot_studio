@@ -4,7 +4,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Vodi crtanje paket po paket. Isto što i JsRunner u src/core/runner.ts; izmene unositi na oba mesta. */
+/** Runs a drawing packet by packet. Same as JsRunner in src/core/runner.ts; keep both in step. Messages stay English, the app translates them. */
 final class JobRunner implements Runnable {
     static final String Q = "/printer/objects/query?webhooks&stepper_enable&print_stats&gcode_move&toolhead";
     static final String REQ = "/server/database/item?namespace=plot_studio&key=req";
@@ -21,7 +21,7 @@ final class JobRunner implements Runnable {
     private final String pre, park;
     private final long gap;
     private final Listener on;
-    private volatile String[][] steps; // {g, re} zajedno, da se nikad ne pomešaju stari i novi
+    private volatile String[][] steps; // {g, re} together, so old and new never mix
     private volatile String lift, want, state = "running", err = "";
     private volatile int i;
     private volatile long ms;
@@ -56,14 +56,14 @@ final class JobRunner implements Runnable {
             try { m = new JSONObject(m.replace('\'', '"')).optString("message", m); } catch (JSONException ignored) { }
             if (!m.isEmpty()) return m;
         } catch (JSONException ignored) { }
-        return "Štampač je vratio grešku " + r.status;
+        return "Printer error: " + r.status;
     }
 
     private void send(String g, int timeout) throws Halt {
         try {
             Http.Res r = Http.call("POST", base + "/printer/gcode/script", new JSONObject().put("script", g).toString(), timeout);
             if (r.status != 200) throw new Halt(msg(r), r.status);
-        } catch (java.io.IOException | JSONException e) { throw new Halt("Izgubljena je veza sa štampačem", 0); }
+        } catch (java.io.IOException | JSONException e) { throw new Halt("Lost connection to the printer", 0); }
     }
 
     private JSONObject get(String path) throws Halt {
@@ -71,23 +71,23 @@ final class JobRunner implements Runnable {
             Http.Res r = Http.call("GET", base + path, null, 10000);
             if (r.status != 200) throw new Halt(msg(r), r.status);
             return new JSONObject(r.body).getJSONObject("result");
-        } catch (java.io.IOException | JSONException e) { throw new Halt("Izgubljena je veza sa štampačem", 0); }
+        } catch (java.io.IOException | JSONException e) { throw new Halt("Lost connection to the printer", 0); }
     }
 
     static String blocked(JSONObject s) throws JSONException {
-        if (!s.getJSONObject("webhooks").getString("state").equals("ready")) return "Štampač se zaustavio";
+        if (!s.getJSONObject("webhooks").getString("state").equals("ready")) return "The printer stopped";
         String p = s.getJSONObject("print_stats").getString("state");
-        if (p.equals("printing") || p.equals("paused")) return "Obična štampa je u toku";
+        if (p.equals("printing") || p.equals("paused")) return "A normal print is running";
         JSONObject e = s.getJSONObject("stepper_enable").getJSONObject("steppers");
-        if (!(e.optBoolean("stepper_x") && e.optBoolean("stepper_y") && e.optBoolean("stepper_z"))) return "Motori su se ugasili. Treba novi Home";
+        if (!(e.optBoolean("stepper_x") && e.optBoolean("stepper_y") && e.optBoolean("stepper_z"))) return "The motors turned off. Home again";
         JSONArray o = s.getJSONObject("gcode_move").getJSONArray("homing_origin");
-        for (int k = 0; k < 3; k++) if (Math.abs(o.getDouble(k)) > .001) return "U Fluidd-u je uključen offset. Vrati ga na 0";
+        for (int k = 0; k < 3; k++) if (Math.abs(o.getDouble(k)) > .001) return "A Z offset is set in Fluidd. Set it back to 0";
         return "";
     }
 
     private void check() throws Halt {
         String b;
-        try { b = blocked(get(Q).getJSONObject("status")); } catch (JSONException e) { throw new Halt("Štampač je poslao nepoznat odgovor", 0); }
+        try { b = blocked(get(Q).getJSONObject("status")); } catch (JSONException e) { throw new Halt("The printer sent an unknown answer", 0); }
         if (!b.isEmpty()) throw new Halt(b, 0);
         try {
             JSONObject v = get(REQ).optJSONObject("value");
@@ -114,7 +114,7 @@ final class JobRunner implements Runnable {
             send(lift, 400000); send(park, 300000);
             end = i >= total ? "done" : "stop".equals(want) ? "stopped" : "paused";
         } catch (Exception e) {
-            // ako je pukla mreža, uporno pokušavaj da podigneš olovku sa papira
+            // if the network dropped, keep trying to raise the pen from the paper
             for (int n = 0; n < 60; n++) {
                 try { send(lift, 10000); break; }
                 catch (Halt h) { if (h.status != 0) break; }

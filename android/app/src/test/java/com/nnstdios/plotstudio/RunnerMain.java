@@ -7,7 +7,7 @@ import java.nio.charset.StandardCharsets;
 
 import org.json.JSONObject;
 
-/** Isti JobRunner kao na telefonu, ali na računaru. Prvi red je posao, sledeći su naredbe; vozi ga test/flow-java.test.ts. */
+/** The same JobRunner as on the phone, but on a computer. The first line is the job, the next ones are commands; driven by test/flow-java.test.ts. */
 public class RunnerMain {
     public static void main(String[] a) throws Exception {
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));

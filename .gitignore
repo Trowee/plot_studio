@@ -13,7 +13,7 @@ android/app/src/main/assets/capacitor.*.json
 android/app/src/main/res/xml/config.xml
 android/local.properties
 android/.idea/
-# kljuc za potpisivanje nikad ne ide na git
+# the APK signing key never goes to git
 *.jks
 *.keystore
 kljuc/

@@ -1,14 +1,15 @@
+import { t } from './i18n'
 export type Pt = [number, number]
 export type Line = Pt[]
 export type Rect = [number, number, number, number]
 
-/** Greška koju treba pokazati korisniku. */
+/** An error that should be shown to the user. */
 export class Stop extends Error {}
 
 export const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1])
 export const lineLen = (l: Line) => { let s = 0; for (let i = 1; i < l.length; i++) s += dist(l[i - 1], l[i]); return s }
 
-/** Liang-Barsky: [t0, t1] dela duži unutar pravougaonika, ili null. */
+/** Liang-Barsky: [t0, t1] of the segment inside the rectangle, or null. */
 function clipRect(a: Pt, b: Pt, r: Rect): Pt | null {
   let t0 = 0, t1 = 1
   const dx = b[0] - a[0], dy = b[1] - a[1]
@@ -21,7 +22,7 @@ function clipRect(a: Pt, b: Pt, r: Rect): Pt | null {
   return [t0, t1]
 }
 
-/** Seče liniju na oblast crtanja i zaobilazi rupu (kvadratić za olovku). */
+/** Clips a line to the drawing area and goes around the hole (the pen square). */
 export function clipLine(line: Line, area: Rect, hole: Rect | null): Line[] {
   const out: Line[] = []
   let cur: Line = []
@@ -44,7 +45,7 @@ export function clipLine(line: Line, area: Rect, hole: Rect | null): Line[] {
   return out
 }
 
-/** Ramer-Douglas-Peucker: izbacuje tačke koje ne menjaju oblik. */
+/** Ramer-Douglas-Peucker: drops points that do not change the shape. */
 export function rdp(p: Line, e: number): Line {
   if (p.length < 3) return p
   const keep = new Uint8Array(p.length); keep[0] = keep[p.length - 1] = 1
@@ -61,7 +62,7 @@ export function rdp(p: Line, e: number): Line {
   return p.filter((_, i) => keep[i])
 }
 
-/** Redosled sa što manje praznog hoda: uvek najbliži sledeći kraj; krajevi koji se dodiruju se spajaju. */
+/** Order with little travel: always the nearest next end; ends that touch are joined. */
 export function order(lines: Line[], start: Pt): Line[] {
   const C = 10, grid = new Map<string, Set<number>>()
   const key = (x: number, y: number) => x + ',' + y
@@ -96,7 +97,7 @@ export interface PlanOpts { paper: Rect; margin: number; hole: Rect | null; star
 export interface Map2 { k: number; ox: number; oy: number; rot: number }
 export interface Plan { map: Map2; id: string; lines: Line[]; ink: number; sec: number; w: number; h: number; size: Pt; paper: Rect }
 
-/** Trajanje: ubrzavanje, usporavanje u ćoškovima, prazan hod i podizanje olovke. */
+/** Duration: acceleration, slowing down in corners, travel and pen lifts. */
 export function estimate(lines: Line[], o: Pick<PlanOpts, 'draw' | 'travel' | 'accel' | 'lift'>) {
   const zt = 2 * (o.lift / 10 + .1)
   let t = 0
@@ -115,37 +116,37 @@ export function estimate(lines: Line[], o: Pick<PlanOpts, 'draw' | 'travel' | 'a
 }
 
 const turned = (rot: number, x: number, y: number): Pt => rot === 90 ? [-y, -x] : rot === 180 ? [-x, y] : rot === 270 ? [y, x] : [x, -y]
-/** Kako okvir crteža (y nadole) staje na papir W x H sa marginom m. */
+/** How the box of a drawing (y down) fits a W x H paper with margin m. */
 export function mapping(box: Rect, lay: Layout, W: number, H: number, m: number): Map2 {
   const rot = ((lay.rot % 360) + 360) % 360, a = turned(rot, box[0], box[1]), b = turned(rot, box[2], box[3]), w = Math.abs(a[0] - b[0]), h = Math.abs(a[1] - b[1])
   const k = Math.min((W - 2 * m) / Math.max(w, 1e-6), (H - 2 * m) / Math.max(h, 1e-6)) * Math.max(.05, Math.min(3, lay.scale))
   return { k, rot, ox: W / 2 + lay.x - k * (a[0] + b[0]) / 2, oy: H / 2 + lay.y - k * (a[1] + b[1]) / 2 }
 }
-/** Tačka crteža -> mm na papiru. */
+/** Point of the drawing -> mm on paper. */
 export const toMm = (m: Map2, p: Pt): Pt => { const q = turned(m.rot, p[0], p[1]); return [m.ox + m.k * q[0], m.oy + m.k * q[1]] }
 
-/** Linije u svojim jedinicama (y nadole) -> linije na papiru u mm (0,0 je donji levi ugao). */
+/** Lines in their own units (y down) -> lines on paper in mm (0,0 is the bottom left corner). */
 export function makePlan(lines: Line[], lay: Layout, o: PlanOpts): Plan {
   const W = o.paper[2] - o.paper[0], H = o.paper[3] - o.paper[1], m = o.margin
   let n = 0
   const clean = lines.filter(l => l.length > 1)
-  for (const l of clean) for (const p of l) { if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) throw new Stop('Crtež sadrži neispravne brojeve'); n++ }
-  if (!clean.length) throw new Stop('Crtež nema nijednu liniju')
-  if (n > 600000) throw new Stop('Crtež je prevelik. Smanji detalje')
-  if (W - 2 * m < 10 || H - 2 * m < 10) throw new Stop('Margina je prevelika za ovaj papir')
-  const b = o.box ?? bbox(clean), map = mapping(b, lay, W, H, m), { k } = map, side = map.rot % 180 ? [b[3] - b[1], b[2] - b[0]] : [b[2] - b[0], b[3] - b[1]]        // stalan okvir: brisanje dela crteža ne menja veličinu ostatka
+  for (const l of clean) for (const p of l) { if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) throw new Stop(t('The drawing contains invalid numbers')); n++ }
+  if (!clean.length) throw new Stop(t('The drawing has no lines'))
+  if (n > 600000) throw new Stop(t('The drawing is too big. Reduce the detail'))
+  if (W - 2 * m < 10 || H - 2 * m < 10) throw new Stop(t('The margin is too big for this paper'))
+  const b = o.box ?? bbox(clean), map = mapping(b, lay, W, H, m), { k } = map, side = map.rot % 180 ? [b[3] - b[1], b[2] - b[0]] : [b[2] - b[0], b[3] - b[1]]        // fixed box: erasing a part does not change the size of the rest
   const out: Line[] = []
   for (const l of clean) for (const c of clipLine(l.map(p => toMm(map, p)), [m, m, W - m, H - m], o.hole)) {
     const r = rdp(c, .04)
     if (lineLen(r) >= .3) out.push(r)
   }
-  if (!out.length) throw new Stop('Crtež je ceo van papira')
-  if (out.length > 20000) throw new Stop(`Previše linija (${out.length}). Smanji detalje`)
+  if (!out.length) throw new Stop(t('The whole drawing is off the paper'))
+  if (out.length > 20000) throw new Stop(t('Too many lines ({0}). Reduce the detail', out.length))
   const fin = order(out, o.start).map(l => l.map(p => [Math.round(p[0] * 100) / 100, Math.round(p[1] * 100) / 100] as Pt))
   return { map, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), lines: fin, ink: Math.round(fin.reduce((s, l) => s + lineLen(l), 0)), sec: estimate(fin, o), w: W, h: H, size: [Math.round(k * side[0]), Math.round(k * side[1])], paper: [...o.paper] }
 }
 
-/** Tačka na papiru (mm) -> tačka u originalnom crtežu. */
+/** Point on paper (mm) -> point in the original drawing. */
 export function unmap(p: { map: Map2 }, q: Pt): Pt {
   const { k, ox, oy, rot } = p.map, u = (q[0] - ox) / k, v = (q[1] - oy) / k
   return rot === 90 ? [-v, -u] : rot === 180 ? [-u, v] : rot === 270 ? [v, u] : [u, -v]
@@ -155,7 +156,7 @@ export function bbox(lines: Line[]): Rect {
   for (const l of lines) for (const [x, y] of l) { a = Math.min(a, x); c = Math.max(c, x); b = Math.min(b, y); d = Math.max(d, y) }
   return [a, b, c, d]
 }
-/** Gumica: briše sve u krugu, a linije koje prolaze preseca na ivici. */
+/** Eraser: removes everything in the circle and cuts lines that cross it at the edge. */
 export function rub(lines: Line[], c: Pt, r: number): Line[] {
   const out: Line[] = []; let hit = false
   for (const l of lines) {

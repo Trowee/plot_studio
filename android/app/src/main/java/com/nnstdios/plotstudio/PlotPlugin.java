@@ -40,7 +40,7 @@ public class PlotPlugin extends Plugin {
             try {
                 Http.Res r = Http.call(m, u, b, ms);
                 c.resolve(new JSObject().put("status", r.status).put("body", r.body));
-            } catch (Exception e) { c.reject("Nema veze"); }
+            } catch (Exception e) { c.reject("Offline"); }
         });
     }
 
@@ -57,7 +57,7 @@ public class PlotPlugin extends Plugin {
 
     @PluginMethod public void start(PluginCall c) {
         if (Build.VERSION.SDK_INT >= 33 && getContext().checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-            ActivityCompat.requestPermissions(getActivity(), new String[] { Manifest.permission.POST_NOTIFICATIONS }, 77); // crtanje radi i bez dozvole
+            ActivityCompat.requestPermissions(getActivity(), new String[] { Manifest.permission.POST_NOTIFICATIONS }, 77); // drawing works without the permission too
         try { JobService.begin(getContext(), c.getString("job", "")); c.resolve(); } catch (Exception e) { c.reject(e.getMessage()); }
     }
 
@@ -86,5 +86,6 @@ public class PlotPlugin extends Plugin {
         });
     }
 
+    @PluginMethod public void lang(PluginCall c) { Tx.set(getContext(), c.getString("lang", "en")); c.resolve(); }
     @PluginMethod public void back(PluginCall c) { getActivity().runOnUiThread(() -> getActivity().moveTaskToBack(true)); c.resolve(); }
 }

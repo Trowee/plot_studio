@@ -10,7 +10,7 @@ const main = join(root, 'debug/compileDebugJavaWithJavac/classes'), test = join(
 const lib = join(process.env.GRADLE_USER_HOME ?? join(homedir(), '.gradle'), 'caches/modules-2/files-2.1/org.json/json/20250517')
 const jar = existsSync(lib) ? readdirSync(lib).map(d => join(lib, d, 'json-20250517.jar')).find(existsSync) : undefined
 const java = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin/java') : 'java'
-/** Postoji tek posle `gradlew compileDebugUnitTestJavaWithJavac`. */
+/** Exists only after `gradlew compileDebugUnitTestJavaWithJavac`. */
 export const built = !!jar && existsSync(join(main, pkg, 'JobRunner.class')) && existsSync(join(test, pkg, 'RunnerMain.class'))
 
 export class JavaRunner implements Runner {

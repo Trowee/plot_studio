@@ -1,4 +1,4 @@
-/** Lažni Moonraker/Klipper: pamti položaj, meri putanju i javlja greške kao pravi. `node test/fake.ts 7300 20` */
+/** A fake Moonraker/Klipper: remembers the position, measures the path and reports errors like the real one. `node test/fake.ts 7300 20` */
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
@@ -18,29 +18,29 @@ export function fake(speed = 60) {
     for (const l of script.split('\n')) {
       S.log.push(l)
       if (l === 'G28') { await sleep(300); S.pos = [201.16, 133.34, 5]; S.mot = true; S.home++; S.homed = 'xyz'; S.real = 0 }
-      else if (l === 'G28 X Y') { await sleep(150); if (S.pos[2] + S.real < 30) S.viol.push('Home X Y prenisko'); S.pos = [-10, 0, S.pos[2]]; S.mot = true; S.homed = 'xyz' }
+      else if (l === 'G28 X Y') { await sleep(150); if (S.pos[2] + S.real < 30) S.viol.push('Home X Y too low'); S.pos = [-10, 0, S.pos[2]]; S.mot = true; S.homed = 'xyz' }
       else if (/^SET_KINEMATIC_POSITION Z=/.test(l)) { const z = +l.match(/Z=([\d.]+)/)![1]; S.real += S.pos[2] - z; S.pos = [S.pos[0], S.pos[1], z]; S.mot = true; S.homed = 'xyz' }
-      else if (l === 'PROBE PROBE_SPEED=5 SAMPLES=1') {                   // olovka mora da visi desno od stola, a senzor da bude iznad njega
+      else if (l === 'PROBE PROBE_SPEED=5 SAMPLES=1') {                   // the pen must hang right of the bed and the probe must be over it
         await sleep(200); S.probe++; const [x, y] = S.pos
-        if (x + 35 < 335) S.viol.push('olovka udara u sto'); if (x - 36.16 > 318 || y + 31.66 > 318) S.viol.push('senzor van stola')
+        if (x + 35 < 335) S.viol.push('pen hits the bed'); if (x - 36.16 > 318 || y + 31.66 > 318) S.viol.push('probe off the bed')
         S.pos = [x, y, .5 - S.real]
       }
       else if (l.startsWith('BED_MESH_CALIBRATE')) {
         await sleep(150); S.meshCmd = l; const [x0, y0, x1, y1] = [...l.matchAll(/M(?:IN|AX)=([\d.]+),([\d.]+)/g)].flatMap(m => [+m[1], +m[2]])
-        S.mesh = { ploter: { mesh_params: { min_x: x0, max_x: x1, min_y: y0, max_y: y1 }, points: Array.from({ length: 6 }, (_, j) => Array.from({ length: 6 }, (_, i) => .01 * i + .02 * j)) } }
+        S.mesh = { plot_studio: { mesh_params: { min_x: x0, max_x: x1, min_y: y0, max_y: y1 }, points: Array.from({ length: 6 }, (_, j) => Array.from({ length: 6 }, (_, i) => .01 * i + .02 * j)) } }
       } else if (l.startsWith('G1 ')) {
         if (!/^G1( [XYZ]-?\d+(\.\d+)?)+ F\d+$/.test(l)) S.viol.push('format ' + l)
         const p = [...S.pos]
         for (const [, a, v] of l.matchAll(/([XYZ])(-?[\d.]+)/g)) p['XYZ'.indexOf(a)] = +v
         if (!(p[0] >= -12 && p[0] <= 331 && p[1] >= -2 && p[1] <= 331 && p[2] >= -5 && p[2] <= 482)) throw Error('Move out of range: ' + l)
-        if (!S.mot) S.viol.push('pokret bez home ' + l)
+        if (!S.mot) S.viol.push('move without home ' + l)
         const f = +l.match(/F(\d+)/)![1] / 60, d = Math.hypot(p[0] - S.pos[0], p[1] - S.pos[1], p[2] - S.pos[2]), xy = Math.hypot(p[0] - S.pos[0], p[1] - S.pos[1])
         tm += d / f / (S.pace / 100)
         if (xy > .001) { const s = { a: S.pos, b: p, f }; if (p[2] < touches(p) + .1 && S.pos[2] < touches(S.pos) + .1) S.down.push(s); else if (Math.min(p[2], S.pos[2]) < Math.max(S.paper, S.pad ? S.padZ : 0) + 1.5) S.low.push(s) }
         S.pos = p
       } else if (/^M220 S(\d+)$/.test(l)) S.pace = +l.slice(6)
       else if (l.startsWith('SET_IDLE_TIMEOUT TIMEOUT=')) S.idle = +l.split('=')[1]
-      else if (!['G90', 'BED_MESH_CLEAR', 'M400', 'M104 S0', 'M140 S0'].includes(l) && !/^M204 S\d+$/.test(l)) S.viol.push('nepoznato ' + l)
+      else if (!['G90', 'BED_MESH_CLEAR', 'M400', 'M104 S0', 'M140 S0'].includes(l) && !/^M204 S\d+$/.test(l)) S.viol.push('unknown ' + l)
     }
     await sleep(tm / speed * 1000)
   }
@@ -56,7 +56,7 @@ export function fake(speed = 60) {
     if (u.pathname === '/_set') { Object.assign(S, b); return out(200, {}) }
     if (u.pathname.startsWith('/webcam')) return S.shot ? out(200, readFileSync(S.shot), 'image/jpeg') : out(404, {})
     if (u.pathname === '/server/info') return ok({ klippy_state: S.state, moonraker_version: 'fake' })
-    if (u.pathname === '/printer/info') return ok({ hostname: 'lazni', state: S.state })
+    if (u.pathname === '/printer/info') return ok({ hostname: 'fake', state: S.state })
     if (u.pathname === '/server/webcams/list') return ok({ webcams: [{ name: 'cam', enabled: true, snapshot_url: '/webcam/?action=snapshot', stream_url: '/webcam/?action=stream' }] })
     if (u.pathname === '/server/database/item') {
       const k = rq.method === 'GET' ? u.searchParams.get('key')! : b.key
@@ -83,5 +83,5 @@ export function fake(speed = 60) {
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const f = fake(+(process.argv[3] ?? 20)); f.S.shot = process.argv[4] ?? ''
-  console.log('lazni stampac na', await f.listen(+(process.argv[2] ?? 7300)))
+  console.log('fake printer at', await f.listen(+(process.argv[2] ?? 7300)))
 }

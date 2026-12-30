@@ -21,31 +21,32 @@ import androidx.core.content.ContextCompat;
 
 import org.json.JSONObject;
 
-/** Drži crtanje živim dok je ekran ugašen ili je otvorena druga aplikacija. */
+/** Keeps the drawing going while the screen is off or another app is open. */
 public class JobService extends Service {
     static volatile JobRunner job;
-    private static final String RUN = "crtanje", END = "gotovo";
+    private static final String RUN = "drawing", END = "done";
     private PowerManager.WakeLock wake;
     private WifiManager.WifiLock wifi;
     private JobRunner ran;
     private int shown = -1, last;
 
     static synchronized void begin(Context c, String json) throws Exception {
-        if (job != null && job.running()) throw new Exception("Crtanje je već u toku");
+        if (job != null && job.running()) throw new Exception("A drawing is already running");
         channels(c);
         final Context app = c.getApplicationContext();
         JobRunner r = new JobRunner(new JSONObject(json), 2000, x -> { JobService s = live; if (s != null) s.changed(x); });
         job = r;
         try { ContextCompat.startForegroundService(app, new Intent(app, JobService.class)); }
-        catch (RuntimeException e) { job = null; throw new Exception("Telefon ne dozvoljava rad u pozadini. Otvori aplikaciju pa probaj ponovo"); }
+        catch (RuntimeException e) { job = null; throw new Exception("The phone does not allow background work. Open the app and try again"); }
     }
     private static volatile JobService live;
 
     static void channels(Context c) {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager m = c.getSystemService(NotificationManager.class);
-        m.createNotificationChannel(new NotificationChannel(RUN, "Crtanje u toku", NotificationManager.IMPORTANCE_LOW));
-        m.createNotificationChannel(new NotificationChannel(END, "Gotovo i ažuriranja", NotificationManager.IMPORTANCE_HIGH));
+        m.deleteNotificationChannel("crtanje"); m.deleteNotificationChannel("gotovo"); // names used up to 1.1.0
+        m.createNotificationChannel(new NotificationChannel(RUN, Tx.t(c, "Drawing in progress"), NotificationManager.IMPORTANCE_LOW));
+        m.createNotificationChannel(new NotificationChannel(END, Tx.t(c, "Finished and updates"), NotificationManager.IMPORTANCE_HIGH));
     }
     static PendingIntent open(Context c) {
         return PendingIntent.getActivity(c, 1, new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
@@ -61,9 +62,9 @@ public class JobService extends Service {
         return PendingIntent.getService(this, id, new Intent(this, JobService.class).setAction(w), PendingIntent.FLAG_IMMUTABLE);
     }
     private Notification note(int pct) {
-        return new NotificationCompat.Builder(this, RUN).setSmallIcon(R.drawable.ic_stat).setContentTitle("Crtanje " + pct + " %").setProgress(100, pct, false)
+        return new NotificationCompat.Builder(this, RUN).setSmallIcon(R.drawable.ic_stat).setContentTitle(Tx.t(this, "Drawing") + " " + pct + "%").setProgress(100, pct, false)
             .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open(this)).setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .addAction(0, "Pauza", act("pause", 2)).addAction(0, "Prekini", act("stop", 3)).build();
+            .addAction(0, Tx.t(this, "Pause"), act("pause", 2)).addAction(0, Tx.t(this, "Stop"), act("stop", 3)).build();
     }
 
     @Override public int onStartCommand(Intent in, int flags, int id) {
@@ -74,11 +75,11 @@ public class JobService extends Service {
         if (r == null || !r.running()) { finish(); return START_NOT_STICKY; }
         if (ran != r) {
             ran = r; live = this; shown = -1; release();
-            wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "plotstudio:crtanje");
+            wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "plotstudio:drawing");
             wake.acquire(12 * 3600 * 1000L);
-            wifi = ((WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE)).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "plotstudio:crtanje");
+            wifi = ((WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE)).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "plotstudio:drawing");
             wifi.acquire();
-            new Thread(r, "crtanje").start();
+            new Thread(r, "drawing").start();
         }
         return START_NOT_STICKY;
     }
@@ -89,15 +90,15 @@ public class JobService extends Service {
             if (p != shown) { shown = p; getSystemService(NotificationManager.class).notify(1, note(p)); }
             return;
         }
-        if (r.state().equals("done")) say(this, 2, "Crtež je gotov", "Skini papir i uživaj.");
-        else if (r.state().equals("error")) say(this, 2, "Crtanje je stalo", r.err());
-        else if (r.state().equals("paused")) say(this, 2, "Pauza", "Olovka je gore. Nastavi iz aplikacije.");
+        if (r.state().equals("done")) say(this, 2, Tx.t(this, "Drawing finished"), Tx.t(this, "Take the paper off and enjoy."));
+        else if (r.state().equals("error")) say(this, 2, Tx.t(this, "Drawing stopped"), Tx.t(this, r.err()));
+        else if (r.state().equals("paused")) say(this, 2, Tx.t(this, "Paused"), Tx.t(this, "The pen is up. Resume from the app."));
         new Handler(Looper.getMainLooper()).post(() -> { if (job == r) finish(); });
     }
     private void finish() {
         release();
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
-        stopSelf(last); // ako je u međuvremenu krenuo nov crtež, servis ostaje
+        stopSelf(last); // if a new drawing started in the meantime, the service stays
     }
     private void release() {
         if (wake != null && wake.isHeld()) wake.release();

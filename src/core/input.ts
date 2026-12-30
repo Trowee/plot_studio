@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { makeArt, PRESET, type Gray } from './art'
 import { bbox, dist, type Line, type Pt } from './geo'
 import { canWrite, writeLine } from './strokes'
@@ -7,18 +8,18 @@ export function toGray(cv: HTMLCanvasElement): Gray {
   for (let i = 0; i < d.length; i++) { const a = p[i * 4 + 3] / 255; d[i] = 255 * (1 - a) + a * (.299 * p[i * 4] + .587 * p[i * 4 + 1] + .114 * p[i * 4 + 2]) }
   return { w, h, d }
 }
-/** Deo slike u pikselima i veličina crteža koji od njega nastaje. */
+/** Part of the image in pixels and the size of the drawing made from it. */
 export function part(im: ImageBitmap, crop: [number, number, number, number], max: number) {
   const sx = crop[0] * im.width, sy = crop[1] * im.height, sw = Math.max(8, (crop[2] - crop[0]) * im.width), sh = Math.max(8, (crop[3] - crop[1]) * im.height), k = max / Math.max(sw, sh)
   return { sx, sy, sw, sh, k, w: Math.max(8, Math.round(sw * k)), h: Math.max(8, Math.round(sh * k)) }
 }
-/** crop je 0..1 u odnosu na sliku */
+/** crop is 0..1 relative to the image */
 export function grayOf(im: ImageBitmap, crop: [number, number, number, number], max: number): Gray {
   const { sx, sy, sw, sh, w, h } = part(im, crop, max), cv = document.createElement('canvas'); cv.width = w; cv.height = h
   const c = cv.getContext('2d', { willReadFrequently: true })!; c.imageSmoothingQuality = 'high'; c.drawImage(im, sx, sy, sw, sh, 0, 0, cv.width, cv.height)
   return toGray(cv)
 }
-/** Isečen lik: umesto pozadine ide najsvetliji ton lika, da belina ne potamni lice. */
+/** Cut-out person: the background becomes the lightest tone of the person, so white does not darken the face. */
 export function soloGray(im: ImageBitmap, crop: [number, number, number, number], max: number, invert: boolean, face?: Pt[]): Gray {
   const { sx, sy, sw, sh, w, h } = part(im, crop, max), cv = document.createElement('canvas'); cv.width = w; cv.height = h
   const c = cv.getContext('2d', { willReadFrequently: true })!; c.imageSmoothingQuality = 'high'; c.drawImage(im, sx, sy, sw, sh, 0, 0, w, h)
@@ -29,40 +30,40 @@ export function soloGray(im: ImageBitmap, crop: [number, number, number, number]
   for (let i = 0; i < d.length; i++) { const a = mask[i] = p[i * 4 + 3] / 255; d[i] = bg * (1 - a) + a * Math.min(hi, Math.max(lo, lum(i * 4))) }
   return { w, h, d, mask, face: face?.map(([x, y]) => [(x - crop[0]) / (crop[2] - crop[0]) * w, (y - crop[1]) / (crop[3] - crop[1]) * h] as Pt) }
 }
-export type FontId = 'linija' | 'ravno' | 'rukopis' | 'knjiga' | 'strip' | 'kucaca' | 'debela' | 'svoj'
-export type TextWay = 'linija' | 'obris' | 'puno'
+export type FontId = 'single' | 'plain' | 'script' | 'book' | 'comic' | 'typewriter' | 'bold' | 'custom'
+export type TextWay = 'single' | 'outline' | 'solid'
 export const FONTS: { id: FontId; name: string; css: string; w: number; way: TextWay }[] = [
-  { id: 'linija', name: 'Za ploter', css: '"Geist Variable", sans-serif', w: 300, way: 'linija' },
-  { id: 'rukopis', name: 'Rukopis', css: '"Segoe Script", "Dancing Script", cursive', w: 400, way: 'linija' },
-  { id: 'ravno', name: 'Obično', css: '"Geist Variable", sans-serif', w: 300, way: 'linija' },
-  { id: 'knjiga', name: 'Knjiški', css: 'Georgia, "Noto Serif", serif', w: 400, way: 'obris' },
-  { id: 'strip', name: 'Strip', css: '"Comic Sans MS", "Comic Neue", casual, cursive', w: 400, way: 'linija' },
-  { id: 'kucaca', name: 'Mašina', css: '"Courier New", "Cutive Mono", monospace', w: 400, way: 'linija' },
-  { id: 'debela', name: 'Debelo', css: 'Impact, "Arial Black", "Roboto Condensed", sans-serif', w: 900, way: 'obris' },
+  { id: 'single', name: 'Plotter', css: '"Geist Variable", sans-serif', w: 300, way: 'single' },
+  { id: 'script', name: 'Handwriting', css: '"Segoe Script", "Dancing Script", cursive', w: 400, way: 'single' },
+  { id: 'plain', name: 'Plain', css: '"Geist Variable", sans-serif', w: 300, way: 'single' },
+  { id: 'book', name: 'Book', css: 'Georgia, "Noto Serif", serif', w: 400, way: 'outline' },
+  { id: 'comic', name: 'Comic', css: '"Comic Sans MS", "Comic Neue", casual, cursive', w: 400, way: 'single' },
+  { id: 'typewriter', name: 'Typewriter', css: '"Courier New", "Cutive Mono", monospace', w: 400, way: 'single' },
+  { id: 'bold', name: 'Bold', css: 'Impact, "Arial Black", "Roboto Condensed", sans-serif', w: 900, way: 'outline' },
 ]
 export interface TextOpts { t: string; font: FontId; way: TextWay; align: 'left' | 'center' | 'right'; gap: number; lead: number; slant: number; arc: number }
-export const TEXT: TextOpts = { t: '', font: 'linija', way: 'linija', align: 'left', gap: 0, lead: 50, slant: 0, arc: 0 }
+export const TEXT: TextOpts = { t: '', font: 'single', way: 'single', align: 'left', gap: 0, lead: 50, slant: 0, arc: 0 }
 let own = ''
-/** Korisnikov TTF, OTF ili WOFF font. Važi dok je aplikacija otvorena. */
+/** The user's own TTF, OTF or WOFF font. Kept while the app is open. */
 export async function loadFont(f: File) {
-  const name = 'svoj' + Date.now()
-  try { const x = new FontFace(name, await f.arrayBuffer()); await x.load(); document.fonts.add(x) } catch { throw Error('Ovaj font ne mogu da otvorim. Treba TTF, OTF ili WOFF') }
+  const name = 'custom' + Date.now()
+  try { const x = new FontFace(name, await f.arrayBuffer()); await x.load(); document.fonts.add(x) } catch { throw Error(t('This font cannot be opened. Use TTF, OTF or WOFF')) }
   own = name; return f.name.replace(/\.[^.]+$/, '')
 }
 const LX = { left: 0, center: .5, right: 1 }
 export async function textLines(o: TextOpts): Promise<Line[]> {
   const L = o.t.split('\n').map(s => s.trimEnd()); let out: Line[] = [], fs = 14, y0 = 0
-  if (o.font === 'linija' && canWrite(L.join('\n'))) {                                                              // slova od jedne linije, bez slike
+  if (o.font === 'single' && canWrite(L.join('\n'))) {                                                              // single-line letters, no image
     const R = L.map(t => writeLine(t, 2 + o.gap * .08)), W = Math.max(...R.map(r => r.w)); y0 = 10
     R.forEach((r, i) => { for (const l of r.l) out.push(l.map(p => [p[0] + (W - r.w) * LX[o.align], p[1] + 10 + i * fs * (.8 + o.lead / 100)] as Pt)) })
   } else {
     const f = FONTS.find(x => x.id === o.font), n = Math.max(1, ...L.map(a => a.length)); fs = Math.max(70, Math.min(150, 2600 / n))
-    const css = o.font === 'svoj' ? `${fs}px "${own}", sans-serif` : `${f!.w} ${fs}px ${f!.css}`; await document.fonts.load(css, o.t).catch(() => {})
+    const css = o.font === 'custom' ? `${fs}px "${own}", sans-serif` : `${f!.w} ${fs}px ${f!.css}`; await document.fonts.load(css, o.t).catch(() => {})
     const cv = document.createElement('canvas'), x = cv.getContext('2d', { willReadFrequently: true })!, prep = () => { x.font = css; if ('letterSpacing' in x) x.letterSpacing = `${o.gap * fs * .008}px` }; prep()
     const W = Math.max(...L.map(a => x.measureText(a).width)), step = fs * (.85 + o.lead / 100); y0 = fs * 1.15
     cv.width = Math.min(4000, Math.ceil(W + fs)); cv.height = Math.min(5000, Math.ceil((L.length - 1) * step + fs * 1.95)); x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); x.fillStyle = '#000'; prep()
     L.forEach((a, i) => x.fillText(a, fs / 2 + (W - x.measureText(a).width) * LX[o.align], fs * 1.15 + i * step))
-    out = o.way === 'linija' ? makeArt('crtez', toGray(cv), { ...PRESET, clean: 0 }) : makeArt('obris', toGray(cv), { ...PRESET, clean: 0, detail: 50, dark: o.way === 'puno' ? 100 : 0, size: 20 })
+    out = o.way === 'single' ? makeArt('drawing', toGray(cv), { ...PRESET, clean: 0 }) : makeArt('outline', toGray(cv), { ...PRESET, clean: 0, detail: 50, dark: o.way === 'solid' ? 100 : 0, size: 20 })
   }
   if (!out.length || (!o.slant && !o.arc)) return out
   const k = Math.tan(o.slant * Math.PI / 180), [a, b, c, d] = bbox(out), w = c - a, A = o.arc / 100 * Math.PI, up = A > 0, r = A ? Math.max(w / Math.abs(A), (d - b) * 1.15) : 0
@@ -71,9 +72,9 @@ export async function textLines(o: TextOpts): Promise<Line[]> {
     return p.map(([x, y]) => { x += (y0 - y) * k; if (!A) return [x, y] as Pt; const t = (x - (a + c) / 2) / r, q = up ? r + (y0 - y) : r - (y0 - y); return [q * Math.sin(t), up ? -q * Math.cos(t) : q * Math.cos(t)] as Pt })
   })
 }
-export function svgLines(t: string): Line[] {
-  const d = new DOMParser().parseFromString(t, 'image/svg+xml'), r = d.documentElement
-  if (r.nodeName.toLowerCase() !== 'svg') throw Error('Ovo nije ispravan SVG')
+export function svgLines(src: string): Line[] {
+  const d = new DOMParser().parseFromString(src, 'image/svg+xml'), r = d.documentElement
+  if (r.nodeName.toLowerCase() !== 'svg') throw Error(t('This is not a valid SVG'))
   r.querySelectorAll('script,foreignObject,image,style,animate,set').forEach(e => e.remove())
   for (const e of [r, ...r.querySelectorAll('*')]) for (const a of [...e.attributes]) if (/^on|href$/i.test(a.name)) e.removeAttribute(a.name)
   const box = document.createElement('div'); box.style.cssText = 'position:absolute;left:-9999px;top:0;width:1000px;height:1000px;visibility:hidden'
@@ -96,15 +97,15 @@ export function svgLines(t: string): Line[] {
       if (l.length > 1) out.push(l)
     }
   } finally { box.remove() }
-  if (!out.length) throw Error('SVG nema linija. Tekst u njemu prvo pretvori u krive')
+  if (!out.length) throw Error(t('The SVG has no lines. Convert its text to paths first'))
   return out
 }
-/** Telefon ume da sakrije nastavak fajla, pa se G-code prepoznaje i po sadržaju. */
+/** A phone may hide the file extension, so G-code is also recognized by content. */
 export const isGcode = (t: string) => (t.match(/^\s*(?:N\d+\s+)?G0?[0123]\s[^\n]*[XY]\s*-?[\d.]/gmi) ?? []).length >= 3
-export function gcodeLines(t: string): Line[] {
+export function gcodeLines(src: string): Line[] {
   let x = 0, y = 0, z = 0, abs = true, on: boolean | null = null
   const mv: { a: Pt; P: Pt[]; z: number; g: number; on: boolean | null }[] = []
-  for (const raw of t.split(/\r?\n/)) {
+  for (const raw of src.split(/\r?\n/)) {
     const l = raw.replace(/;.*|\(.*?\)/g, '').trim().toUpperCase(), c = l.match(/^[GM]\d+/)?.[0]; if (!c) continue
     const v = (k: string) => { const m = l.match(new RegExp(k + '\\s*(-?[\\d.]+)')); return m ? +m[1] : null }, n = +c.slice(1)
     if (c[0] === 'M') { if (n === 3 || n === 4) on = v('S') !== 0; else if (n === 5) on = false; continue }
@@ -124,7 +125,7 @@ export function gcodeLines(t: string): Line[] {
       x = nx; y = ny; z = nz
     }
   }
-  if (!mv.length) throw Error('U G-code fajlu nema linija')
+  if (!mv.length) throw Error(t('The G-code file has no lines'))
   let lo = Infinity, hi = -Infinity; for (const m of mv) { lo = Math.min(lo, m.z); hi = Math.max(hi, m.z) }
   const out: Line[] = []; let l: Line | null = null
   for (const m of mv) {
@@ -133,17 +134,17 @@ export function gcodeLines(t: string): Line[] {
     if (!l) { l = [[m.a[0], -m.a[1]]]; out.push(l) }
     for (const p of m.P) l.push([+p[0].toFixed(3), -p[1].toFixed(3)])
   }
-  if (!out.length) throw Error('U G-code fajlu nisam našao spuštenu olovku')
+  if (!out.length) throw Error(t('No pen-down moves found in the G-code file'))
   return out
 }
 
-/** Gotovi oblici; seed menja izgled. */
-export const SHAPES = [{ id: 'smajli', name: 'Smajli' }, { id: 'spiro', name: 'Spirograf' }, { id: 'mandala', name: 'Mandala' }, { id: 'brda', name: 'Brda' }, { id: 'cvet', name: 'Cvet' }] as const
+/** Ready-made shapes; seed changes the look. */
+export const SHAPES = [{ id: 'smiley', name: 'Smiley' }, { id: 'spiro', name: 'Spirograph' }, { id: 'mandala', name: 'Mandala' }, { id: 'hills', name: 'Hills' }, { id: 'flower', name: 'Flower' }] as const
 export type ShapeId = typeof SHAPES[number]['id']
 export function shape(id: ShapeId, seed: number): Line[] {
   let s = seed * 7919 + 17; const R = () => (s = s * 48271 % 2147483647) / 2147483647, C = Math.cos, S = Math.sin, T = 2 * Math.PI
   const arc = (x: number, y: number, rx: number, ry: number, a = 0, b = T, n = 90): Line => Array.from({ length: n + 1 }, (_, i) => { const t = a + (b - a) * i / n; return [x + rx * C(t), y + ry * S(t)] as Pt })
-  if (id === 'smajli') return [arc(0, 0, 100, 100, 0, T, 160), ...[-1, 1].flatMap(k => [16, 11, 6].map(r => arc(36 * k, -30, r * .8, r * 1.25))), arc(0, 12, 58, 52, .15, Math.PI - .15), arc(0, 12, 58, 40, .15, Math.PI - .15), ...[-1, 1].map(k => arc(62 * k, 22, 9, 5))]
+  if (id === 'smiley') return [arc(0, 0, 100, 100, 0, T, 160), ...[-1, 1].flatMap(k => [16, 11, 6].map(r => arc(36 * k, -30, r * .8, r * 1.25))), arc(0, 12, 58, 52, .15, Math.PI - .15), arc(0, 12, 58, 40, .15, Math.PI - .15), ...[-1, 1].map(k => arc(62 * k, 22, 9, 5))]
   if (id === 'spiro') {
     const p = 23 + Math.floor(R() * 40), q = 5 + 2 * Math.floor(R() * 7), gcd = (a: number, b: number): number => b ? gcd(b, a % b) : a, k = q / p, d = .5 + R() * .9, turns = q / gcd(p, q), out: Line[] = []
     for (let j = 0; j < 3; j++) { const e = d * (1 - j * .17); out.push(Array.from({ length: 3601 }, (_, i) => { const t = T * turns * i / 3600; return [100 * ((1 - k) * C(t) + e * k * C((1 - k) / k * t)), 100 * ((1 - k) * S(t) - e * k * S((1 - k) / k * t))] as Pt })) }
@@ -164,7 +165,7 @@ export function shape(id: ShapeId, seed: number): Line[] {
     }
     out.push(arc(0, 0, r, r, 0, T, 200)); return out
   }
-  if (id === 'brda') {
+  if (id === 'hills') {
     const out: Line[] = [], N = 34, top = new Float64Array(201).fill(Infinity), ph = Array.from({ length: 5 }, () => [R() * T, .3 + R() * 1.4, R()])
     for (let j = N - 1; j >= 0; j--) {
       let run: Line = []
@@ -176,6 +177,6 @@ export function shape(id: ShapeId, seed: number): Line[] {
     }
     return out
   }
-  const k = 3 + Math.floor(R() * 5), t = R() * .6                                                             // cvet
+  const k = 3 + Math.floor(R() * 5), t = R() * .6                                                             // flower
   return Array.from({ length: 13 }, (_, j) => { const a = 1 - j * .07, o = t * j / 6; return Array.from({ length: 361 }, (_, i) => { const u = T * i / 360, r = 100 * a * (.45 + .55 * Math.abs(C(k * u / 2 + o))); return [r * C(u + o * .4), r * S(u + o * .4)] as Pt }) })
 }
