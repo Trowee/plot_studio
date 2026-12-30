@@ -27,7 +27,7 @@ final class Http {
             if (body != null) {
                 byte[] b = body.getBytes(StandardCharsets.UTF_8);
                 c.setDoOutput(true);
-                c.setRequestProperty("Content-Type", "application/json");
+                c.setRequestProperty("Content-Type", body.startsWith("--") ? "multipart/form-data; boundary=" + body.substring(2, body.indexOf("\r\n")) : "application/json");
                 c.setFixedLengthStreamingMode(b.length); // without this the system may repeat a POST on its own and draw a stroke twice
                 try (OutputStream o = c.getOutputStream()) { o.write(b); }
             }

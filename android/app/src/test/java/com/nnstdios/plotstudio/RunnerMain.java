@@ -12,7 +12,7 @@ public class RunnerMain {
     public static void main(String[] a) throws Exception {
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         PrintStream out = new PrintStream(System.out, true, "UTF-8");
-        JobRunner r = new JobRunner(new JSONObject(in.readLine()), 2000, x -> { try { out.println(x.status()); } catch (Exception e) { throw new RuntimeException(e); } });
+        JobRunner r = new JobRunner(new JSONObject(in.readLine()), Long.parseLong(a[0]), x -> { try { out.println(x.status()); } catch (Exception e) { throw new RuntimeException(e); } });
         Thread t = new Thread(() -> {
             try {
                 for (String l; (l = in.readLine()) != null; ) {

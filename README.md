@@ -94,6 +94,17 @@ enable_force_move: true
 
 This is experimental: it has not been tried on a real printer yet. The first time, watch it and keep a hand on **Emergency stop**.
 
+### Let the printer draw on its own
+
+Without this the app sends the drawing piece by piece, so it has to stay connected. Tap **Set it up** on the *Printer* tab once and the printer gets the whole drawing in advance. After that you can lose the network, close the app or turn off the computer and it keeps drawing. When you open the app again it picks the drawing up where it is.
+
+The app adds `plot_studio.cfg` to the printer settings and one `[include plot_studio.cfg]` line to `printer.cfg`, then restarts the printer. The old file stays there as `printer-before-plot-studio.cfg`. If Klipper does not accept the change, the app puts the old one back. To remove it, delete that line and the file.
+
+- Pause and stop from the app, not from the printer screen: the screen does not know about the drawing. Without a network the only way to stop is to turn the printer off
+- A restart or a power cut erases the drawing from the printer's memory
+
+It is not sent as a normal print file, because the Neptune screen reacts to every print: it loads its own bed mesh and pauses when there is no filament.
+
 ### Before normal 3D printing
 
 Take out the pen, remove the holder and the foam, then restart the printer. Do not start plotter drawings as normal jobs from Fluidd: always open them in the app.
@@ -108,7 +119,8 @@ Take out the pen, remove the holder and the foam, then restart the printer. Do n
 - Speeds Fine, Normal, Fast, Turbo and Custom
 - Bed mesh compensation, so the pen writes evenly everywhere
 - Pause and resume, camera, the same drawing visible on phone and computer
-- On the phone it keeps drawing with the screen off
+- The printer draws on its own, so a lost network or a closed app does not stop it
+- On the phone it shows the progress and lets you know when it is done, also with the screen off
 
 ## When something is wrong
 
@@ -121,6 +133,7 @@ Take out the pen, remove the holder and the foam, then restart the printer. Do n
 | The paper moves | Tape the middle of the edges too, then reduce the pressure |
 | The drawing runs over the edge | Save the paper corner again and check the paper size |
 | Lines are shaky | Tighten the holder screw and use the **Fine** speed |
+| It stopped when the network dropped | Tap **Set it up** on the *Printer* tab, then the printer draws on its own |
 | It says to home again | The motors turned off or the printer restarted. Home again |
 | **Best mix** does not see the face | Use a photo where the face looks at the camera and is bigger, or pick **Portrait** |
 
@@ -140,7 +153,7 @@ The `flow-java` test drives the Android code on a computer; run `gradlew compile
 
 | Folder | What it is |
 | --- | --- |
-| `src/core` | geometry, styles, text, printer control, running a job, translations |
+| `src/core` | geometry, styles, text, printer control, running a job, the Klipper add-on (`solo.ts`), translations |
 | `src/ui` | the screen (React, shadcn) |
 | `desktop` | Electron |
 | `holder` | script for the M3 holder |

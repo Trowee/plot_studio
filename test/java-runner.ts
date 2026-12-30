@@ -16,9 +16,10 @@ export const built = !!jar && existsSync(join(main, pkg, 'JobRunner.class')) && 
 export class JavaRunner implements Runner {
   private st: RunStatus | null = null
   private ps: ChildProcess | null = null
+  constructor(private gap = 2000) {}
   async start(job: Job) {
     const st: RunStatus = this.st = { id: job.id, state: 'running', i: job.start, err: '', ms: 0 }; let bad = ''
-    const ps = this.ps = spawn(java, ['-cp', [main, test, jar!].join(delimiter), 'com.nnstdios.plotstudio.RunnerMain'])
+    const ps = this.ps = spawn(java, ['-cp', [main, test, jar!].join(delimiter), 'com.nnstdios.plotstudio.RunnerMain', String(this.gap)])
     ps.stderr!.on('data', d => { bad += d }); createInterface({ input: ps.stdout! }).on('line', l => Object.assign(st, JSON.parse(l)))
     ps.on('close', () => { if (st.state === 'running') Object.assign(st, { state: 'error', err: 'java: ' + bad }) })
     this.say(job)

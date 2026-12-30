@@ -12,6 +12,7 @@ import { DEFAULTS, type Settings } from '@/core/settings'
 import { VERSION, http, scan } from '@/platform'
 import { act, getHost, printer, setHost, applyLang, usePrinter } from '@/store'
 import { Ask, Num, Pick } from './bits'
+import { SoloSetup } from './draw'
 
 export function Connection({ done }: { done?: () => void }) {
   const p = usePrinter(), [h, set] = useState(getHost()), [pct, setPct] = useState<number | null>(null), [found, setFound] = useState<string[]>([]), [err, setErr] = useState(''), busy = useRef(false)
@@ -68,6 +69,7 @@ export function SettingsBox({ open, close, theme, setTheme, update }: { open: bo
         <Num label={t('Pen lift')} unit="mm" value={s.lift} onSave={lift => set({ lift })} />
         <H>{t('Printer')}</H>
         <Row k="level" label={t('Follow bed unevenness')} hint={s.mesh ? t('Measured {0}', day(s.mesh.when)) : t('Measure the bed while homing')} />
+        {p.online && p.ready && <div className="flex min-h-11 items-center justify-between gap-3 text-sm font-medium"><span>{t('Printer draws on its own')}<span className="block text-xs font-normal text-muted-foreground">{p.solo ? t('Set up. A lost network does not stop the drawing') : t('Not set up. The app must stay connected')}</span></span>{!p.solo && <SoloSetup p={p} />}</div>}
         <Num label={t('Pen right of the nozzle')} unit="mm" value={s.dx} onSave={dx => set({ dx })} />
         <Num label={t('Pen behind the nozzle')} unit="mm" value={s.dy} onSave={dy => set({ dy })} />
         <Num label={t('Keep motors on')} unit="h" value={s.hold} onSave={hold => set({ hold })} />

@@ -26,6 +26,8 @@ final class Tx {
         SR.put("A normal print is running", "Obična štampa je u toku");
         SR.put("The motors turned off. Home again", "Motori su se ugasili. Treba novi Home");
         SR.put("A Z offset is set in Fluidd. Set it back to 0", "U Fluidd-u je uključen offset. Vrati ga na 0");
+        SR.put("The printer no longer has this drawing", "Štampač više nema ovaj crtež");
+        SR.put("The printer stopped in the middle of the drawing", "Štampač je stao usred crteža");
         SR.put("The printer sent an unknown answer", "Štampač je poslao nepoznat odgovor");
     }
     static void set(Context c, String lang) { c.getSharedPreferences("app", Context.MODE_PRIVATE).edit().putString("lang", lang).apply(); }

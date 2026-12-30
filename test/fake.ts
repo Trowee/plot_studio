@@ -8,14 +8,32 @@ export function fake(speed = 60) {
   const S = {
     state: 'ready', mot: false, pos: [110, 110, 0], off: 0, ps: 'standby', log: [] as string[], down: [] as Seg[], viol: [] as string[], low: [] as Seg[],
     home: 0, mesh: null as any, meshCmd: '', drop: 0, pace: 100, idle: 3600, t0: Date.now() - 2_000_000, born: Date.now() - 1_990_000, paper: 6, pad: null as null | number[], padZ: 9, db: {} as Record<string, unknown>, shot: '', homed: '', real: 0, file: '', probe: 0,
+    cut: false, files: { 'config/printer.cfg': '# my printer\n\n[include MCU_ID.cfg]\n[printer]\nkinematics: cartesian\n' } as Record<string, string>, h: null as any, bad: false, solo: 0, busy: 0,
   }
   const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
   const touches = (p: number[]) => S.pad && p[0] > S.pad[0] && p[0] < S.pad[2] && p[1] > S.pad[1] && p[1] < S.pad[3] ? S.padZ : S.paper
+  /** The add-on from src/core/solo.ts, the way Klipper would run it. */
+  async function addon(l: string) {
+    const h = S.h, p = Object.fromEntries([...l.matchAll(/([A-Z]+)=(?:"([^"]*)"|(\S+))/g)].map(m => [m[1], m[2] ?? m[3]]))
+    if (!h) throw Error('Unknown command:"_PLOT_STUDIO"')
+    if (p.STEP) {
+      if (h.run !== 1 || h.i >= h.n) return
+      const g = h.d[h.i]; delete h.d[h.i]; S.solo++; await run(g.replaceAll('|', '\n')); h.i++; h.b = (Date.now() - S.born) / 1000
+      if (h.i < h.n) step(); else h.run = 2
+    } else if (p.JOB) { if (h.run === 1) throw Error('A drawing is already running'); Object.assign(h, { job: p.JOB, run: 0, i: 0, n: 0, d: {} }) }
+    else if (p.ID !== h.job) throw Error('The printer no longer has this drawing')
+    else if (p.K) { if (h.run < 2 && +p.K >= h.i) h.d[p.K] = p.G }
+    else if (p.START) { if (h.run === 0) { if (Object.keys(h.d).length !== +p.START) throw Error('The drawing did not arrive whole'); Object.assign(h, { n: +p.START, run: 1, a: (Date.now() - S.born) / 1000 }); h.b = h.a; step() } }
+    else if (p.HALT && h.run < 2) Object.assign(h, { d: {}, run: +p.HALT })
+  }
+  const step = () => { q = q.then(() => run('_PLOT_STUDIO STEP=1')).catch(() => {}) }
+  let q: Promise<unknown> = Promise.resolve()
   async function run(script: string) {
     if (S.state !== 'ready') throw Error('Klipper host shutdown')
     if (S.drop > 0 && --S.drop === 0) throw Error('Lost communication with MCU')
     let tm = 0
     for (const l of script.split('\n')) {
+      if (l.startsWith('_PLOT_STUDIO')) { await addon(l); continue }
       S.log.push(l)
       if (l === 'G28') { await sleep(300); S.pos = [201.16, 133.34, 5]; S.mot = true; S.home++; S.homed = 'xyz'; S.real = 0 }
       else if (l === 'G28 X Y') { await sleep(150); if (S.pos[2] + S.real < 30) S.viol.push('Home X Y too low'); S.pos = [-10, 0, S.pos[2]]; S.mot = true; S.homed = 'xyz' }
@@ -42,16 +60,19 @@ export function fake(speed = 60) {
       else if (l.startsWith('SET_IDLE_TIMEOUT TIMEOUT=')) S.idle = +l.split('=')[1]
       else if (!['G90', 'BED_MESH_CLEAR', 'M400', 'M104 S0', 'M140 S0'].includes(l) && !/^M204 S\d+$/.test(l)) S.viol.push('unknown ' + l)
     }
-    await sleep(tm / speed * 1000)
+    S.busy++; await sleep(tm / speed * 1000); S.busy--
   }
   const cfg = { stepper_x: { position_min: -12, position_max: 331 }, stepper_y: { position_min: -2, position_max: 331 }, stepper_z: { position_max: 482.5 }, force_move: { enable_force_move: true }, safe_z_home: { home_xy_position: [201.16, 133.34] }, 'probe_eddy_current btt_eddy': { x_offset: -36.16, y_offset: 31.66, z_offset: .5 }, bed_mesh: { mesh_min: [20, 32], mesh_max: [292, 300] } }
-  let q: Promise<unknown> = Promise.resolve()
   const srv = createServer(async (rq, rs) => {
     const out = (c: number, b: unknown, t = 'application/json') => { rs.writeHead(c, { 'Content-Type': t, 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }); rs.end(Buffer.isBuffer(b) ? b : JSON.stringify(b)) }
     const ok = (r: unknown) => out(200, { result: r }), u = new URL(rq.url!, 'http://x')
     if (rq.method === 'OPTIONS') return out(200, {})
+    if (S.cut && !u.pathname.startsWith('/_')) return void rq.socket.destroy()
     let t = ''; for await (const c of rq) t += c
+    if (u.pathname === '/server/files/upload') { const root = t.match(/name="root"\r\n\r\n(\w+)/)![1], m = t.match(/filename="([^"]+)"\r\nContent-Type: [^\r]+\r\n\r\n([^]*?)\r\n--/)!; S.files[`${root}/${m[1]}`] = m[2]; return out(201, { item: { path: m[1], root } }) }
     const b = t ? JSON.parse(t) : {}
+    if (u.pathname === '/server/files/copy') { S.files[b.dest] = S.files[b.source]; return ok({}) }
+    if (u.pathname.startsWith('/server/files/')) { const f = S.files[u.pathname.slice(14)]; if (f === undefined) return out(404, {}); rs.writeHead(200, { 'Access-Control-Allow-Origin': '*' }); return void rs.end(f) }
     if (u.pathname === '/_s') return out(200, S)
     if (u.pathname === '/_set') { Object.assign(S, b); return out(200, {}) }
     if (u.pathname.startsWith('/webcam')) return S.shot ? out(200, readFileSync(S.shot), 'image/jpeg') : out(404, {})
@@ -68,11 +89,14 @@ export function fake(speed = 60) {
       if (u.search === '?bed_mesh') return ok({ status: { bed_mesh: { profiles: S.mesh ?? {} } } })
       const now = Date.now()
       return ok({ eventtime: (now - S.t0) / 1000, status: {
-        webhooks: { state: S.state, state_message: '' }, print_stats: { state: S.ps, filename: S.file, total_duration: 0 }, toolhead: { homed_axes: S.homed, estimated_print_time: (now - S.born) / 1000 },
+        webhooks: { state: S.state, state_message: '' }, print_stats: { state: S.ps, filename: S.file, total_duration: 0 }, toolhead: { homed_axes: S.homed, estimated_print_time: (now - S.born) / 1000, print_time: (now - S.born) / 1000 + (S.busy ? 1 : 0) }, 'gcode_macro _PLOT_STUDIO': S.h ? { ...S.h, d: undefined } : {},
         stepper_enable: { steppers: { stepper_x: S.mot, stepper_y: S.mot, stepper_z: S.mot } }, gcode_move: { gcode_position: [...S.pos, 0], homing_origin: [0, 0, S.off, 0], speed_factor: S.pace / 100 } } })
     }
     if (u.pathname === '/printer/emergency_stop') { S.state = 'shutdown'; S.mot = false; S.homed = ''; return ok('ok') }
-    if (u.pathname === '/printer/firmware_restart') { Object.assign(S, { state: 'ready', mot: false, homed: '', real: 0, born: Date.now(), pos: [110, 110, 0] }); return ok('ok') }
+    if (u.pathname === '/printer/firmware_restart') {
+      const on = /^\[include plot_studio\.cfg\]/m.test(S.files['config/printer.cfg']) && 'config/plot_studio.cfg' in S.files; S.h = on && !S.bad ? { v: 1, job: '', run: 0, i: 0, n: 0, a: 0, b: 0, d: {} } : null
+      if (on && S.bad) { S.state = 'error'; return ok('ok') }
+      Object.assign(S, { state: 'ready', mot: false, homed: '', real: 0, born: Date.now(), pos: [110, 110, 0] }); return ok('ok') }
     if (u.pathname === '/printer/gcode/script') {
       const p = q.then(() => run(b.script)); q = p.catch(() => {})
       return p.then(() => ok('ok'), e => out(400, { error: { code: 400, message: `{'error': 'WebRequestError', 'message': '${e.message}'}` } }))

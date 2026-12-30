@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Check, CircleStop, Frame, Home, MapPin, Minus, Pause, PenLine, Play, Plus, Video, X } from 'lucide-react'
+import { Check, CircleStop, Download, Frame, Home, MapPin, Minus, Pause, PenLine, Play, Plus, Video, WifiOff, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Switch } from '@/components/ui/switch'
@@ -33,6 +33,7 @@ export function DrawPanel({ planned, planErr, step, setStep, toArt, connect, cam
   return (
     <div className="grid gap-3">
       {p.job?.state === 'done' && <div className="flex items-center gap-3 rounded-xl bg-emerald-600 p-4 text-white"><Check className="size-6 shrink-0" /><p className="flex-1 font-medium">{t('Drawing finished in {0}. Put on new paper for the next one.', time(p.job.ms / 1000))}</p><Button variant="ghost" size="icon-sm" aria-label={t('Close')} onClick={() => act(() => printer.stop())}><X /></Button></div>}
+      {!p.solo && <SoloCard p={p} />}
       {list.map((s, i) => (
         <section key={s.id} className={cn('rounded-xl border', step === s.id && 'border-foreground/30')}>
           <button type="button" aria-expanded={step === s.id} onClick={() => setStep(s.id)} className="flex min-h-13 w-full items-center gap-3 rounded-xl px-4 text-left font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
@@ -45,6 +46,22 @@ export function DrawPanel({ planned, planErr, step, setStep, toArt, connect, cam
       <Button variant="ghost" onClick={() => setCam(!cam)}><Video />{cam ? t('Hide camera') : t('Show camera')}</Button>
     </div>
   )
+}
+/** Offers the add-on once; later it is in the settings. */
+function SoloCard({ p }: { p: Snap }) {
+  const [off, setOff] = useState(() => localStorage.getItem('solo') === 'no')
+  if (off && p.busy !== 'Setting up') return null
+  return <section className="grid gap-3 rounded-xl border p-4">
+    <h2 className="font-semibold">{t('Let the printer draw on its own')}</h2>
+    <p className="text-sm text-muted-foreground">{t('Then a drawing goes on even if you lose the network, close the app or turn off the computer. You set it up once.')}</p>
+    <div className="flex flex-wrap gap-2"><SoloSetup p={p} /><Button variant="ghost" disabled={!!p.busy} onClick={() => { localStorage.setItem('solo', 'no'); setOff(true) }}>{t('Not now')}</Button></div>
+  </section>
+}
+export function SoloSetup({ p }: { p: Snap }) {
+  const [ask, setAsk] = useState(false)
+  return <><Button disabled={!!p.busy || !p.ready || !!p.other} onClick={() => setAsk(true)}><Download />{p.busy === 'Setting up' ? t('Restarting the printer…') : t('Set it up')}</Button>
+    <Ask open={ask} title={t('Add Plot Studio to the printer?')} yes={t('Set it up')} onClose={() => setAsk(false)} onYes={() => act(() => printer.install())}
+      text={t('The app adds one small file to the printer settings and one line to printer.cfg. A copy of the old printer.cfg stays on the printer. The printer then restarts, so you will need to home it again.')} /></>
 }
 function brief(p: Snap, id: StepId, planned: Planned | null) {
   if (id === 'paper' && p.s.paper) return PAPERS.find(x => x.id === p.s.paperId)!.w ? p.s.land ? t('{0} landscape', PAPERS.find(x => x.id === p.s.paperId)!.name) : PAPERS.find(x => x.id === p.s.paperId)!.name : `${nf(p.s.paper[2] - p.s.paper[0], 0)} × ${nf(p.s.paper[3] - p.s.paper[1], 0)} mm`
@@ -128,8 +145,9 @@ function Running({ p, cam, setCam }: { p: Snap; cam: boolean; setCam: (v: boolea
   return (
     <div className="grid gap-5">
       <div className="grid gap-2 rounded-xl border p-5">
-        <div className="flex items-baseline justify-between gap-3"><span className="text-4xl font-semibold tabular-nums">{j.pct} %</span><span className="text-right text-sm text-muted-foreground">{paused ? t('Paused, the pen is up') : p.want ? t('Finishing the stroke…') : t('{0} left', time(left))}</span></div>
+        <div className="flex items-baseline justify-between gap-3"><span className="text-4xl font-semibold tabular-nums">{j.pct} %</span><span className="text-right text-sm text-muted-foreground">{paused ? t('Paused, the pen is up') : j.sent !== null ? t('Sending to the printer {0}%', j.sent) : p.want ? t('Finishing the stroke…') : t('{0} left', time(left))}</span></div>
         <Progress value={j.pct} aria-label={t('Drawn')} />
+        {!paused && j.solo && j.sent === null && <p className={cn('flex items-center gap-2 text-sm', !j.off && 'text-muted-foreground')}>{j.off && <WifiOff className="size-4 shrink-0" />}{j.off ? t('No connection. The printer keeps drawing on its own.') : t('The printer draws on its own, you can close the app.')}</p>}
       </div>
       <div className="grid grid-cols-2 gap-2">
         {paused ? <Button size="lg" onClick={() => act(() => printer.resume())}><Play />{t('Resume')}</Button> : <Button size="lg" disabled={!!p.want} onClick={() => act(() => printer.pause())}><Pause />{t('Pause')}</Button>}

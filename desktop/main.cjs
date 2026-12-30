@@ -42,7 +42,7 @@ function open() {
 const mine = e => e.senderFrame?.url.startsWith('app://localhost/')
 ipcMain.handle('http', async (e, method, url, body, ms) => {
   if (!mine(e) || !['GET', 'POST'].includes(method) || !/^https?:\/\//.test(url)) throw Error('rejected')
-  const r = await net.fetch(url, { method, body: body ?? undefined, headers: body === null ? {} : { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(ms), cache: 'no-store', credentials: 'omit' })
+  const r = await net.fetch(url, { method, body: body ?? undefined, headers: body === null ? {} : { 'Content-Type': body.startsWith('--') ? 'multipart/form-data; boundary=' + body.slice(2, body.indexOf('\r\n')) : 'application/json' }, signal: AbortSignal.timeout(ms), cache: 'no-store', credentials: 'omit' })
   return { status: r.status, body: await r.text() }
 })
 ipcMain.handle('ips', () => Object.values(os.networkInterfaces()).flat().filter(a => a.family === 'IPv4' && !a.internal).map(a => a.address))

@@ -1,6 +1,7 @@
 import { Stop, dist, makePlan, type Layout, type Line, type Plan, type Pt, type Rect } from './geo'
 import { baseUrl, type Net } from './net'
-import { Q, blocked, type Runner, type RunStatus } from './runner'
+import { Q, blocked, type Job, type Runner, type RunStatus } from './runner'
+import { CFG, FILE, count, halt, helper, include, included, type Helper } from './solo'
 import { num, t } from './i18n'
 import { DEFAULTS, PAPERS, RANGE, SPEEDS, paperSize, readSettings, type Settings } from './settings'
 
@@ -15,14 +16,16 @@ const DB = '/server/database/item'
 export interface Machine { lim: Rect; home: Pt; probe: Pt; mesh: Rect | null; eddy: boolean; zmax: number; force: boolean; trip: number }
 interface Busy { name: string; dev: string; t: number; run?: string; i?: number; n?: number }
 interface Live { sid: number; homed: boolean; pen: boolean; pos: Pt | number[]; busy: Busy | null; print?: string }
-export interface JobView { plan: Plan; line: number; state: 'running' | 'paused' | 'done'; ms: number; pct: number }
+export interface JobView { plan: Plan; line: number; state: 'running' | 'paused' | 'done'; ms: number; pct: number; solo: boolean; off: boolean; sent: number | null }
 export interface Snap {
   online: boolean; neterr: string; ready: boolean; kmsg: string; homed: boolean; pen: boolean; atPad: boolean; pos: number[]
   busy: string | null; other: Busy | null; want: string | null; msg: string; err: string; s: Settings; job: JobView | null; m: Machine | null; pace: number
   /** The head is parked on the right, waiting for a yes that the pen hangs off the bed. */
   aside: boolean; penHome: string
+  /** The add-on is on the printer, so it draws without the app. */
+  solo: boolean
 }
-export interface Env { net: () => Net; runner: Runner; dev: string; store?: { get(k: string): string | null; set(k: string, v: string): void } }
+export interface Env { net: () => Net; runner: Runner; dev: string; step?: number; store?: { get(k: string): string | null; set(k: string, v: string): void } }
 
 const hit = (a: Rect, b: Rect) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
 const r2 = (v: number) => Math.round(v * 100) / 100
@@ -76,7 +79,7 @@ export class Printer {
   private live: Live | null = null
   private online = false; private neterr = ''; private aside = false; private print = ''; private trust = false; private pen = false; private atPad = false
   private busy: string | null = null; private want: string | null = null; private msg = ''; private err = ''; private pace = 100
-  private job: { plan: Plan; run: string; i: number; ends: number[]; state: JobView['state']; ms: number; base: number } | null = null
+  private job: { plan: Plan; run: string; i: number; ends: number[]; state: JobView['state']; ms: number; base: number; start: number; solo: boolean; off: boolean; sent: number | null } | null = null
   private listeners = new Set<() => void>(); private snapshot!: Snap; private loaded = false; private polling = false
   constructor(private env: Env) {
     try { const c = env.store?.get('config'), old = env.store?.get('settings'); this.s = readSettings(c && JSON.parse(c), old && JSON.parse(old)) ?? this.s } catch { /* a broken record does not matter */ }
@@ -88,8 +91,8 @@ export class Printer {
     const j = this.job, other = this.other()
     this.snapshot = {
       online: this.online, neterr: this.neterr, ready: this.st?.webhooks.state === 'ready', kmsg: this.st?.webhooks.state_message ?? '', homed: this.trust, pen: this.pen, atPad: this.atPad,
-      pos: this.pos(), busy: this.busy, other, want: this.want, msg: this.msg, err: this.err, s: this.s, m: this.m, pace: this.pace, aside: this.aside, penHome: this.m ? this.sidePoint(true) as string : '',
-      job: j && { plan: j.plan, line: j.i ? j.ends[j.i - 1] : 0, state: j.state, ms: j.base + j.ms, pct: Math.round(100 * j.i / Math.max(1, j.ends.length)) },
+      pos: this.pos(), busy: this.busy, other, want: this.want, msg: this.msg, err: this.err, s: this.s, m: this.m, pace: this.pace, aside: this.aside, penHome: this.m ? this.sidePoint(true) as string : '', solo: !!this.help(),
+      job: j && { plan: j.plan, line: j.i ? j.ends[j.i - 1] : 0, state: j.state, ms: j.base + j.ms, pct: Math.round(100 * j.i / Math.max(1, j.ends.length)), solo: j.solo, off: j.off, sent: j.sent },
     }
     this.listeners.forEach(f => f())
   }
@@ -97,7 +100,13 @@ export class Printer {
   private net() { return this.env.net() }
   private pos(): number[] { return this.st ? this.st.gcode_move.gcode_position.slice(0, 3).map(r2) : [0, 0, 0] }
   private send(...g: string[]) { return this.net().post('/printer/gcode/script', { script: g.join('\n') }, 420000) }
-  private other() { const b = this.live?.busy; return b && b.dev !== this.env.dev && this.st && Math.abs(this.now - b.t) < 15 ? b : null }
+  private help(): Helper | null { return helper(this.st) }
+  /** Someone else is using the printer: another device, or a drawing the printer does alone and this device knows nothing about. */
+  private other(): Busy | null {
+    const b = this.live?.busy, h = this.help()
+    if (b && b.dev !== this.env.dev && this.st && Math.abs(this.now - b.t) < 15) return b
+    return h?.run === 1 && this.st.webhooks.state === 'ready' && h.job !== this.job?.run ? { name: 'Plotting', dev: '', t: this.now, run: h.job, i: Math.max(0, h.i - 1), n: h.n - 2 } : null
+  }
   private now = 0
   private sid = 0
 
@@ -184,6 +193,36 @@ export class Printer {
     if (!this.trust) throw new Stop(t('The printer does not know where the head is. Home it first'))
     const b = blocked(this.st)
     if (b) throw new Stop(t(b))
+  }
+
+  /** Puts the add-on on the printer: a small file, one line in printer.cfg (a copy is kept) and a restart. If Klipper does not like it, everything goes back. */
+  install() {
+    return this.run('Setting up', async () => {
+      await this.check(false)
+      const net = this.net(), main = 'config/printer.cfg', safe = 'config/printer-before-plot-studio.cfg', read = () => net.text('/server/files/' + main)
+      const old = await read(), has = included(old), next = has ? old : include(old)
+      if (!/^\[/m.test(old) || old.includes('\uFFFD')) throw new Stop(t('The printer settings could not be read, so nothing was changed'))
+      const back = async () => { if (!has) await net.post('/server/files/copy', { source: safe, dest: main }) }
+      await net.upload('config', FILE, CFG)
+      if (!has) {
+        await net.post('/server/files/copy', { source: main, dest: safe })
+        await net.upload('config', 'printer.cfg', next)
+        if (await read() !== next) { await back(); throw new Stop(t('The printer settings could not be saved, so nothing was changed')) }
+      }
+      this.trust = this.pen = this.atPad = this.aside = false; this.job = null; this.keep()
+      const boot = async () => {
+        await net.post('/printer/firmware_restart', {}, 30000).catch(() => {})
+        for (let n = 0; n < 90; n++) {
+          await new Promise(f => setTimeout(f, this.env.step ?? 1000))
+          const s = (await net.get('/server/info').catch(() => null))?.klippy_state
+          if (s === 'error') return false
+          if (s === 'ready' && helper((await net.get(Q).catch(() => null))?.status)) return true
+        }
+        return false
+      }
+      if (!await boot()) { await back(); await net.post('/printer/firmware_restart', {}, 30000).catch(() => {}); throw new Stop(t('The printer did not accept the add-on. The old settings are back')) }
+      this.msg = t('Ready. From now on the printer draws on its own. Home it again')
+    })
   }
 
   // ---------------------------------------------------------------- heights and points
@@ -446,13 +485,17 @@ export class Printer {
       const pk = this.packets(o.plan), run = o.plan.id + '-' + Date.now().toString(36)
       const pre = (this.s.prime ? this.scribble() : [...this.head(), this.zup()]).join('\n')
       if (this.s.prime) { this.s = { ...this.s, row: this.s.row + 1 }; await this.save() }
-      this.job = { plan: o.plan, run, i: o.i, ends: pk.ends, state: 'running', ms: 0, base: o.base }
+      this.job = { plan: o.plan, run, i: o.i, ends: pk.ends, state: 'running', ms: 0, base: o.base, start: o.i, solo: !!this.help(), off: false, sent: null }
       this.keep()
-      await this.env.runner.start({ id: run, base: baseUrl(this.net().host), pre, g: pk.g, re: pk.re, lift: `G90\n${this.zup()}`, park: this.parkG(), start: o.i })
+      await this.env.runner.start(this.pack(pk, pre))
       await this.follow()
     })
   }
-  private keep() { try { const j = this.job; this.env.store?.set('job', j ? JSON.stringify({ plan: j.plan, run: j.run, base: j.base }) : '') } catch { /* a drawing that is too big is not remembered */ } }
+  private pack(pk: { g: string[]; re: string[] }, pre: string, join = false): Job {
+    const j = this.job!
+    return { id: j.run, base: baseUrl(this.net().host), pre, g: pk.g, re: pk.re, lift: `G90\n${this.zup()}`, park: this.parkG(), start: j.start, solo: j.solo, join }
+  }
+  private keep() { try { const j = this.job; this.env.store?.set('job', j ? JSON.stringify({ plan: j.plan, run: j.run, base: j.base, start: j.start, solo: j.solo }) : '') } catch { /* a drawing that is too big is not remembered */ } }
   /** Follows the job led by the runner (on the phone a service, also with the screen off). */
   private async follow() {
     const j = this.job!
@@ -460,12 +503,12 @@ export class Printer {
     for (;;) {
       const r = await this.env.runner.status()
       if (!r || r.id !== j.run) throw new Stop(t('The drawing was cancelled'))
-      j.i = r.i; j.ms = r.ms
+      j.i = r.i; j.ms = r.ms; j.off = !!r.off; j.sent = r.sent ?? null
+      if (j.solo) this.online = !j.off
       if (r.state !== 'running') { this.finish(r); return }
-      if (Date.now() - beat > 3000) {
+      if (Date.now() - beat > 3000 && !j.off) {
         beat = Date.now()
         await this.net().get(Q).then(q => { this.st = q.status; this.now = q.eventtime; this.sid = q.eventtime - q.status.toolhead.estimated_print_time; this.online = true; this.neterr = '' }).catch(() => {})
-        
         await this.publish({ name: 'Plotting', dev: this.env.dev, t: this.now, run: j.run, i: j.i, n: j.ends.length }).catch(() => {})
       }
       this.emit()
@@ -473,8 +516,8 @@ export class Printer {
     }
   }
   private finish(r: RunStatus) {
-    const j = this.job!
-    this.want = null; this.pace = 100; 
+    const j = this.job; if (!j) return                                     // an emergency stop already cleared it
+    this.want = null; this.pace = 100; j.off = false; j.sent = null
     if (r.state === 'stopped') { this.job = null; this.keep(); this.msg = t('The drawing was cancelled'); return }
     j.state = r.state === 'done' ? 'done' : 'paused'
     this.msg = r.state === 'done' ? t('Done! The drawing is finished') : t('Paused. The pen is up')
@@ -486,10 +529,14 @@ export class Printer {
   private async restore() {
     if (this.job || this.busy) return
     const raw = this.env.store?.get('job'); if (!raw) return
-    const r = await this.env.runner.status(); if (!r) return
-    const k = JSON.parse(raw)
-    if (k.run !== r.id) { this.keepNone(); return }
-    this.job = { plan: k.plan, run: k.run, base: k.base, i: r.i, ms: r.ms, state: 'running', ends: this.packets(k.plan).ends }
+    const k = JSON.parse(raw), h = this.help(); let r = await this.env.runner.status()
+    if (r?.id !== k.run && k.solo && h?.job === k.run && h!.run) {           // the app was closed, the printer went on without it
+      const pk = this.packets(k.plan); this.job = { plan: k.plan, run: k.run, base: k.base, i: k.start, ms: 0, state: 'running', ends: pk.ends, start: k.start, solo: true, off: false, sent: null }
+      try { await this.env.runner.start(this.pack(pk, '', true)); r = await this.env.runner.status() } catch (e) { this.job = null; throw e }
+    }
+    if (!r) { if (k.solo && h) this.keepNone(); return }
+    if (k.run !== r.id) { this.job = null; this.keepNone(); return }
+    this.job ??= { plan: k.plan, run: k.run, base: k.base, i: r.i, ms: r.ms, state: 'running', ends: this.packets(k.plan).ends, start: k.start ?? 0, solo: !!k.solo, off: false, sent: null }
     if (r.state === 'running') { this.trust = this.pen = true; void this.run('Plotting', () => this.follow()) }
     else try { this.finish(r) } catch (e: any) { this.err = e.message }
   }
@@ -498,7 +545,9 @@ export class Printer {
   private async ask(w: 'pause' | 'stop') {
     const o = this.other()
     if (this.busy === 'Plotting') { this.want = w; this.emit(); await this.env.runner.want(w) }
-    else if (o?.run) { await this.put('req', { job: o.run, want: w }); this.msg = t('Sent to the other device'); this.emit() }
+    else if (o?.run && this.help()?.job === o.run) {                          // the printer draws alone, so it can be told directly even if the other device is gone
+      await this.send(halt(o.run, w), 'G90', this.zup(), this.parkG()); this.msg = t('Paused. The pen is up'); this.live = null; this.emit()
+    } else if (o?.run) { await this.put('req', { job: o.run, want: w }); this.msg = t('Sent to the other device'); this.emit() }
   }
   /** Allowed while drawing: changes the height of the remaining lines. */
   async setPress(v: number) {
