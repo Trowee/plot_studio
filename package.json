@@ -1,7 +1,7 @@
 {
   "name": "plot-studio",
   "productName": "Plot Studio",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Pen plotting on a Klipper 3D printer",
   "author": "Trowe",
   "private": true,
