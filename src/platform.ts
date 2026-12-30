@@ -5,7 +5,8 @@ import { JsRunner, type Job, type Runner, type RunStatus } from './core/runner'
 
 declare const __VERSION__: string
 export const VERSION = __VERSION__
-const REPO = 'https://git.nnstdios.com/api/v1/repos/Trowe/plot_studio/releases/latest'
+/** GitHub, because the bot protection on our own server answers apps with a web page. */
+const REPO = 'https://api.github.com/repos/Trowee/plot_studio/releases/latest'
 export interface Release { version: string; tag: string; notes: string; apk: string | null }
 
 interface Desktop {
@@ -43,7 +44,8 @@ export async function checkUpdate(): Promise<Release | null> {
   const r = await http('GET', REPO, null, 10000)
   if (r.status === 404) return null
   if (r.status !== 200) throw Error(t('The update server is not responding'))
-  const d = JSON.parse(r.body), tag = String(d.tag_name)
+  let d; try { d = JSON.parse(r.body) } catch { throw Error(t('The update server is not responding')) }
+  const tag = String(d.tag_name)
   if (!/^v\d+\.\d+\.\d+$/.test(tag) || !newer(tag, VERSION)) return null
   const apk = (d.assets as { name: string; browser_download_url: string }[]).find(a => a.name.endsWith('.apk'))
   if (plug && !apk) return null                                                             // a Windows-only release

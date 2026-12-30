@@ -84,7 +84,7 @@
     },
     "publish": {
       "provider": "generic",
-      "url": "https://git.nnstdios.com/Trowe/plot_studio/releases/download/latest"
+      "url": "https://github.com/Trowee/plot_studio/releases/latest/download"
     },
     "electronLanguages": [
       "en-US",

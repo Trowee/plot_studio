@@ -1,6 +1,6 @@
 const { app, BrowserWindow, dialog, ipcMain, net, powerSaveBlocker, protocol, shell } = require('electron')
 const path = require('node:path'), os = require('node:os'), { pathToFileURL } = require('node:url')
-const DIST = path.join(__dirname, '..', 'dist'), REPO = 'https://git.nnstdios.com/Trowe/plot_studio'
+const DIST = path.join(__dirname, '..', 'dist'), REPO = 'https://github.com/Trowee/plot_studio'
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 if (process.env.PLOT_DATA) app.setPath('userData', process.env.PLOT_DATA)

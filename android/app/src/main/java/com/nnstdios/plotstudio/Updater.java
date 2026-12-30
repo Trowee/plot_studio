@@ -15,7 +15,7 @@ import java.net.URL;
 
 /** Downloads the new version and hands it to Android to install. Android only accepts an APK signed with the same key. */
 public class Updater extends BroadcastReceiver {
-    static final String FROM = "https://git.nnstdios.com/Trowe/plot_studio/releases/download/";
+    static final String FROM = "https://github.com/Trowee/plot_studio/releases/download/";
     interface Progress { void at(int pct); }
     interface Failed { void why(String m); }
     private static volatile Failed failed;

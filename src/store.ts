@@ -14,9 +14,9 @@ export const printer = new Printer({ net: () => net, runner: runner(() => net), 
 export const getHost = () => host
 export function setHost(h: string) { net = makeNet(h, http); host = h; localStorage.setItem('host', h); printer.reset(); void printer.poll() }
 export const usePrinter = () => useSyncExternalStore(printer.subscribe, printer.get)
-/** English unless the device speaks Serbian or a close relative; the choice in the settings wins. */
+/** English until another language is chosen in the settings. */
 export function applyLang(l: Lang) { setLang(l); document.documentElement.lang = l === 'sr' ? 'sr-Latn' : 'en'; desktop?.lang(l); void plug?.lang({ lang: l }) }
-applyLang((localStorage.getItem('lang') as Lang | null) ?? (/^(sr|hr|bs|sh|cnr)\b/.test(navigator.language) ? 'sr' : 'en'))
+applyLang(localStorage.getItem('lang') === 'sr' ? 'sr' : 'en')
 /** Runs a command; if it is not allowed, says why. */
 export async function act(f: () => unknown) { try { await f() } catch (e) { toast.error(t(e instanceof Error ? e.message : String(e))) } }
 export function startPolling() {

@@ -65,7 +65,7 @@ Download it from Releases on [GitHub](https://github.com/Trowee/plot_studio/rele
 
 Open the app, press **Connect printer** and type the printer's IP address. You find it on the printer screen, in the network settings. The app remembers it, and you can change it in the settings.
 
-The app follows the language of your device. To change it: **Settings → App → Language**.
+The app starts in English. To switch to Serbian: **Settings → App → Language**.
 
 When a new version is out, an **Update** button appears. On Windows the app closes, updates and opens by itself. On Android you get a notification to tap at the end, because Android does not let an app open itself.
 
@@ -165,7 +165,7 @@ Without these two nothing is published. **Keep a backup of the key**, outside gi
 
 ### Releases on GitHub
 
-A push mirror from Forgejo brings the code to [GitHub](https://github.com/Trowee/plot_studio). A mirror does not carry releases, so the `github` job in [`release.yaml`](.forgejo/workflows/release.yaml) does that at the end. It needs the secret `GH_MIRROR_TOKEN`: a GitHub *fine-grained* token for this repo only, with **Contents: Read and write**. Without it the release is published only on Forgejo.
+A push mirror from Forgejo brings the code to [GitHub](https://github.com/Trowee/plot_studio). A mirror does not carry releases, so the `github` job in [`release.yaml`](.forgejo/workflows/release.yaml) does that at the end. It needs the secret `GH_MIRROR_TOKEN`: a GitHub *fine-grained* token for this repo only, with **Contents: Read and write**. The app looks for updates on GitHub, so without this secret nobody gets the new version from inside the app.
 
 To test updating, build an installer with `-c.extraMetadata.testFeed=http://127.0.0.1:PORT` and serve a newer release on that port.
 

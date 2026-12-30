@@ -125,7 +125,7 @@ jobs:
           for f in "PlotStudio-$V.apk" "PlotStudio-Setup-$V.exe" latest.yml; do grep -qxF "$f" have || { echo "::error::The release has no $f"; exit 1; }; done
           curl -fsS -o /dev/null -X PATCH -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' -d '{"draft":false}' "$API/releases/$ID"
 
-  # A copy of the release on GitHub. The release is already public by then, so an error here does not affect it.
+  # A copy of the release on GitHub. The app looks for updates there, so it stays a draft until all files are in.
   github:
     needs: [prepare, publish]
     runs-on: alpine
@@ -138,23 +138,24 @@ jobs:
     steps:
       - run: |
           set -eu
-          [ -n "$GH_TOKEN" ] || { echo "::warning::No GH_MIRROR_TOKEN secret, so GitHub did not get this release"; exit 0; }
+          [ -n "$GH_TOKEN" ] || { echo "::error::No GH_MIRROR_TOKEN secret, so GitHub did not get this release and the app will not find the update"; exit 1; }
           apk add --no-cache -q curl jq
           V=${TAG#v}; REL=$(curl -fsS -H "Authorization: token $TOKEN" "$API/releases/$ID")
           gh() { curl -sS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$@"; }
-          for f in "PlotStudio-Setup-$V.exe" "PlotStudio-$V.apk"; do curl -fsSL -o "$f" "${REPO%.git}/releases/download/$TAG/$f"; done
+          for f in "PlotStudio-Setup-$V.exe" "PlotStudio-$V.apk" latest.yml; do curl -fsSL -o "$f" "${REPO%.git}/releases/download/$TAG/$f"; done
           # the push mirror brings the code to GitHub, so wait for exactly this commit
           SHA=$(curl -fsS -H "Authorization: token $TOKEN" "$API/tags/$TAG" | jq -r .commit.sha)
           n=0; until [ "$(gh -o /dev/null -w '%{http_code}' "$GH/commits/$SHA")" = 200 ]; do
             n=$((n+1)); [ $n -lt 40 ] || { echo "::error::The code of this version is not on GitHub, or the token has no access. Press Synchronize now on the mirror, then Re-run"; exit 1; }; sleep 15
           done
-          G=$(gh "$GH/releases/tags/$TAG" | jq -r '.id // empty')
+          G=$(gh "$GH/releases?per_page=20" | jq -r --arg t "$TAG" '[.[] | select(.tag_name == $t) | .id][0] // empty') # finds drafts too
           if [ -z "$G" ]; then
-            echo "$REL" | jq --arg s "$SHA" '{tag_name,name,body,target_commitish:$s}' > r.json
+            echo "$REL" | jq --arg s "$SHA" '{tag_name,name,body,target_commitish:$s,draft:true}' > r.json
             gh -X POST "$GH/releases" -d @r.json > o.json; G=$(jq -r '.id // empty' o.json)
             [ -n "$G" ] || { echo "::error::GitHub did not create the release: $(jq -r .message o.json). The token needs Contents: Read and write"; exit 1; }
           fi
-          for f in "PlotStudio-Setup-$V.exe" "PlotStudio-$V.apk"; do
+          for f in "PlotStudio-Setup-$V.exe" "PlotStudio-$V.apk" latest.yml; do
             A=$(gh "$GH/releases/$G/assets" | jq -r --arg f "$f" '.[] | select(.name == $f) | .id'); [ -z "$A" ] || gh -f -X DELETE "$GH/releases/assets/$A"
             gh -f -o /dev/null -X POST -H 'Content-Type: application/octet-stream' --data-binary "@$f" "https://uploads.github.com/repos/Trowee/plot_studio/releases/$G/assets?name=$f"
           done
+          gh -f -o /dev/null -X PATCH -d '{"draft":false,"make_latest":"true"}' "$GH/releases/$G"
